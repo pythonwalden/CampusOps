@@ -1,0 +1,169 @@
+// HTTP 接口契约：请求体用 zod 在服务端校验；响应 DTO 用 TS 类型，前后端共用这一份。
+import { z } from 'zod';
+import type { PendingStatus, RunStatus, StepType } from './constants';
+import type { ToolName } from './schemas';
+import { MAX_MESSAGE_CHARS } from './constants';
+
+// ---------- 请求 ----------
+
+export const messageBody = z.object({
+  message: z.string().trim().min(1, '消息不能为空').max(MAX_MESSAGE_CHARS, `消息最多 ${MAX_MESSAGE_CHARS} 字`),
+});
+export type MessageBody = z.infer<typeof messageBody>;
+
+export const confirmBody = z.object({
+  confirmation_token: z.string().min(16, '确认 token 格式不对').max(200),
+});
+export type ConfirmBody = z.infer<typeof confirmBody>;
+
+export const emptyBody = z.object({}).passthrough();
+
+// ---------- 错误信封 ----------
+
+export interface ApiError {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+export interface ApiErrorBody {
+  error: ApiError;
+}
+
+// ---------- Run 视图 ----------
+
+export interface Usage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  model_calls: number;
+}
+
+export interface StepDto {
+  seq: number;
+  type: StepType;
+  status: 'ok' | 'error' | 'info';
+  summary: string;
+  data: unknown;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface PendingActionDto {
+  id: string;
+  position: number;
+  action_type: ToolName;
+  params: unknown;
+  status: PendingStatus;
+  error?: ApiError | null;
+}
+
+export interface ReservationView {
+  reservation_id: string;
+  room_id: string;
+  room_name: string;
+  location: string;
+  date: string;
+  start: string;
+  end: string;
+  party_size: number;
+  purpose: string;
+  status: 'active' | 'cancelled';
+  created_at: string;
+  cancelled_at: string | null;
+  /** 经确认写入的记录带 run 编号；种子占用为 null */
+  run_seq: number | null;
+}
+
+export interface ErrandView {
+  errand_id: string;
+  pickup: string;
+  dropoff: string;
+  item: string;
+  reward_yuan: number;
+  deadline: string;
+  note: string;
+  status: 'open' | 'cancelled';
+  created_at: string;
+  cancelled_at: string | null;
+  run_seq: number | null;
+}
+
+/** 确认后由服务端按数据库行生成的回执（不经过模型） */
+export interface Receipt {
+  committed_at: string;
+  run_seq: number;
+  reservations: ReservationView[];
+  errands: ErrandView[];
+  text: string;
+}
+
+export interface RunDto {
+  run_id: string;
+  seq: number;
+  status: RunStatus;
+  title: string;
+  provider: string | null;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  usage: Usage;
+  duration_ms: number;
+  turns_used: number;
+  /** NEEDS_INPUT 时 Agent 最新的提问 */
+  question: string | null;
+  error: ApiError | null;
+  /** 最后一条模型说明。只是“方案”，不是事实 */
+  model_note: string | null;
+}
+
+export interface RunView {
+  run: RunDto;
+  steps: StepDto[];
+  pending_actions: PendingActionDto[];
+  /** 仅在 AWAITING_CONFIRMATION 且属于本会话时返回 */
+  confirmation_token: string | null;
+  /** 最近一次成功提交的回执 */
+  receipt: Receipt | null;
+  /** real = 真实模型；mock = 脚本化模拟模型（仅本地演示/测试） */
+  llm_mode: 'real' | 'mock';
+}
+
+export interface RunCreated {
+  run_id: string;
+  seq: number;
+  status: RunStatus;
+  steps: StepDto[];
+}
+
+export interface ConfirmSucceeded {
+  status: 'succeeded';
+  run_id: string;
+  receipt: Receipt;
+  /** 为 true 表示这是重复确认，返回的是第一次的结果 */
+  replayed: boolean;
+}
+
+export interface ConfirmFailed {
+  error: ApiError & {
+    code: 'confirm_failed';
+    details: {
+      rolled_back: true;
+      failed_action: { position: number; action_type: ToolName; error: ApiError };
+      actions: Array<{ position: number; action_type: ToolName; status: PendingStatus }>;
+    };
+  };
+}
+
+export interface SessionView {
+  user: { id: string; display_name: string };
+  /** true 表示这次请求新建了演示身份 */
+  created: boolean;
+}
+
+export interface HealthView {
+  ok: true;
+  version: string;
+  llm: { provider: 'openai' | 'mock'; configured: boolean; model: string | null };
+  time: { now: string; today: string; tz: string };
+}
