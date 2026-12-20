@@ -221,6 +221,8 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_idem_user ON idempotency_keys(user_id, scope);
   `,
+  // v2：Agent 对话上下文跨 NEEDS_INPUT / 重启保存在同一 run。
+  `ALTER TABLE runs ADD COLUMN conversation TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 export function openDb(file: string | ':memory:'): Db {
