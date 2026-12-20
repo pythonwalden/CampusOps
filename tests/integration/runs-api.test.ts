@@ -3,7 +3,7 @@ import path from 'node:path';
 import { openDb,type Db } from '../../server/db';
 import { ensureSeed } from '../../server/seed';
 import { createApp } from '../../server/api/app';
-import { assistant,ScriptedMockProvider } from '../../server/llm/mock';
+import { assistant,RuleMockProvider,ScriptedMockProvider } from '../../server/llm/mock';
 import { tempDir,removeDir } from '../helpers';
 
 let db:Db,dir:string; const fixed=()=>new Date('2026-12-20T04:00:00Z');
@@ -44,6 +44,33 @@ it('supports cancellation and retry after a blocked confirmation batch',async()=
   const failed=await post(app,`/api/runs/${staged.run.run_id}/confirm`,cookie,{confirmation_token:staged.confirmation_token});expect(failed.status).toBe(409);
   const retry=await post(app,`/api/runs/${staged.run.run_id}/retry?wait=1`,cookie,{});const retried=await retry.json() as {run:{status:string};confirmation_token:string|null};
   expect(retried.run.status).toBe('AWAITING_CONFIRMATION');expect(retried.confirmation_token).toBeTruthy();
+});
+it('rule mock plans the documented two-action fallback flow and returns a committed DB receipt',async()=>{
+  const app=createApp({db,provider:new RuleMockProvider(fixed),now:fixed}),cookie=await session(app);
+  const started=await post(app,'/api/runs?wait=1',cookie,{message:'明天下午 15:00 优先约 4 人研讨间 2 小时，要插座；没有就改 16:00。用途是小组讨论。顺便从图书馆取一份材料送到 A03 公寓，跑腿费 6 元，17:30 前送到。'});
+  const pending=await started.json() as {run:{run_id:string;status:string};pending_actions:unknown[];confirmation_token:string};
+  expect(pending.run.status).toBe('AWAITING_CONFIRMATION');expect(pending.pending_actions).toHaveLength(2);
+  const confirmed=await post(app,`/api/runs/${pending.run.run_id}/confirm`,cookie,{confirmation_token:pending.confirmation_token});
+  expect(confirmed.status).toBe(200);expect(await confirmed.json()).toMatchObject({status:'succeeded',receipt:{reservations:[{date:'2026-12-21',start:'16:00',end:'18:00'}],errands:[{pickup:'图书馆',dropoff:'A03 公寓',reward_yuan:6}]}});
+});
+it('rule mock asks for a missing errand deadline and continues within the same run',async()=>{
+  const app=createApp({db,provider:new RuleMockProvider(fixed),now:fixed}),cookie=await session(app);
+  const started=await post(app,'/api/runs?wait=1',cookie,{message:'帮我从图书馆取材料送到 A03，跑腿费 6 元。'});
+  const waiting=await started.json() as {run:{run_id:string;status:string}};expect(waiting.run.status).toBe('NEEDS_INPUT');
+  const followed=await post(app,`/api/runs/${waiting.run.run_id}/messages?wait=1`,cookie,{message:'请在 17:30 前送到'});
+  const result=await followed.json() as {run:{run_id:string;status:string};pending_actions:unknown[]};
+  expect(result.run.run_id).toBe(waiting.run.run_id);expect(result.run.status).toBe('AWAITING_CONFIRMATION');expect(result.pending_actions).toHaveLength(1);
+});
+it('rule mock replans a rolled-back reservation batch after the retry action',async()=>{
+  const app=createApp({db,provider:new RuleMockProvider(fixed),now:fixed}),cookie=await session(app);
+  const started=await post(app,'/api/runs?wait=1',cookie,{message:'明天 15:00 约 4 人研讨间两小时，用途小组讨论。没有就改 16:00。'});
+  const pending=await started.json() as {run:{run_id:string;status:string};confirmation_token:string};expect(pending.run.status).toBe('AWAITING_CONFIRMATION');
+  const batch=db.get<{id:number}>('SELECT id FROM run_batches WHERE status=? ORDER BY id DESC LIMIT 1','active')!;
+  db.run('UPDATE pending_actions SET params=? WHERE batch_id=?',JSON.stringify({room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'18:00',party_size:99,purpose:'小组讨论'}),batch.id);
+  const failed=await post(app,`/api/runs/${pending.run.run_id}/confirm`,cookie,{confirmation_token:pending.confirmation_token});expect(failed.status).toBe(409);
+  const retried=await post(app,`/api/runs/${pending.run.run_id}/retry?wait=1`,cookie,{});
+  const result=await retried.json() as {run:{status:string};pending_actions:Array<{action_type:string;status:string}>};
+  expect(retried.status).toBe(200);expect(result.run.status).toBe('AWAITING_CONFIRMATION');expect(result.pending_actions.some(a=>a.action_type==='reserve_room'&&a.status==='pending')).toBe(true);
 });
 it('enforces the 6 per minute session rate limit and hides cross-session runs',async()=>{
   const provider=new ScriptedMockProvider(Array.from({length:6},()=>assistant('已检查。'))),app=createApp({db,provider,now:fixed});const a=await session(app),b=await session(app);
