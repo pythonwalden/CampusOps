@@ -57,10 +57,46 @@ export const SEED_ROOMS: SeedRoom[] = [
 ];
 
 const SEED_USERS = [
-  { id: 'u-seed-01', display_name: '合成数据·占位同学甲' },
-  { id: 'u-seed-02', display_name: '合成数据·占位同学乙' },
-  { id: 'u-seed-03', display_name: '合成数据·占位同学丙' },
+  { id: 'u-seed-01', display_name: '林知夏' },
+  { id: 'u-seed-02', display_name: '周予安' },
+  { id: 'u-seed-03', display_name: '许嘉木' },
 ];
+
+// 跑腿广场的合成样例。它们是别人的委托，当前访客登录后能“接单”，而不是出现在“我发布的”里。
+const SEED_ERRANDS = [
+  {
+    pickup: '菜鸟驿站（学苑路店）',
+    dropoff: '图书馆 B1 入口',
+    item: '取一个中号快递',
+    rewardCents: 450,
+    hour: '18:30',
+    note: '取件码发你，不超重。',
+  },
+  {
+    pickup: '一食堂东门',
+    dropoff: '6 号宿舍楼门口',
+    item: '带一份牛肉面',
+    rewardCents: 600,
+    hour: '12:10',
+    note: '不要香菜，谢谢。',
+  },
+  {
+    pickup: '图书馆 B1 自助打印区',
+    dropoff: '教学楼 T3 一层大厅',
+    item: '打印装订 3 份材料',
+    rewardCents: 800,
+    hour: '15:00',
+    note: '6 页一份，黑白即可，打印费另付。',
+  },
+  {
+    pickup: '校医院门口',
+    dropoff: '7 号宿舍楼前台',
+    item: '代取一盒感冒药',
+    rewardCents: 500,
+    hour: '19:00',
+    note: '药名已发，不用上楼。',
+  },
+] as const;
 
 interface Block {
   roomId: string;
@@ -240,12 +276,46 @@ function upsertUsers(db: Db, createdAt: string): void {
 }
 
 /**
+ * 独立于预约窗口的幂等种子：每个日期一组跑腿样例，编号里带日期。
+ * 旧库即使已有 seed_anchor（本轮上线前就建过库），下一次启动也能补出跑腿广场。
+ */
+function ensureSeedErrands(db: Db, today: string, createdAt: string): number {
+  const deadlineDate = addDays(today, 1);
+  const day = today.replaceAll('-', '');
+  let inserted = 0;
+  for (let i = 0; i < SEED_ERRANDS.length; i++) {
+    const e = SEED_ERRANDS[i]!;
+    const code = `ERR-SEED-${day}-${String(i + 1).padStart(2, '0')}`;
+    if (db.get('SELECT id FROM errands WHERE code = ?', code)) continue;
+    db.run(
+      `INSERT INTO errands (code, user_id, pickup, dropoff, item, reward_cents, deadline, note, status, run_seq, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?)`,
+      code,
+      SEED_USERS[i % SEED_USERS.length]!.id,
+      e.pickup,
+      e.dropoff,
+      e.item,
+      e.rewardCents,
+      `${deadlineDate}T${e.hour}`,
+      e.note,
+      createdAt,
+    );
+    inserted++;
+  }
+  return inserted;
+}
+
+/**
  * 保证 [today-1, today+8] 每天都有合成占用。幂等：重复调用不会产生重复行。
  * today 变了就补种新的窗口，所以服务跨天运行或第二天重启都仍然可用。
  */
 export function ensureSeed(db: Db, today: string, now: Date = new Date()): { ran: boolean; inserted: number } {
   const anchor = db.get<{ value: string }>("SELECT value FROM meta WHERE key = 'seed_anchor'")?.value;
-  if (anchor === today) return { ran: false, inserted: 0 };
+  if (anchor === today) {
+    // 只补缺的跑腿样例，不重做预约种子，也不改变既有的 ran/inserted 语义。
+    db.tx(() => ensureSeedErrands(db, today, nowIso(now)));
+    return { ran: false, inserted: 0 };
+  }
 
   const createdAt = nowIso(now);
   let inserted = 0;
@@ -258,6 +328,7 @@ export function ensureSeed(db: Db, today: string, now: Date = new Date()): { ran
         for (const b of planDay(room, date)) inserted += insertBlock(db, b, date, createdAt);
       }
     }
+    ensureSeedErrands(db, today, createdAt);
     db.run(
       "INSERT INTO meta (key, value) VALUES ('seed_anchor', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       today,

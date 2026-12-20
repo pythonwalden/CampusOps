@@ -223,6 +223,9 @@ const MIGRATIONS: string[] = [
   `,
   // v2：Agent 对话上下文跨 NEEDS_INPUT / 重启保存在同一 run。
   `ALTER TABLE runs ADD COLUMN conversation TEXT NOT NULL DEFAULT '[]';`,
+  // v3：跑腿可以由其他同学接单；接单人和时间保存在原记录上。
+  `ALTER TABLE errands ADD COLUMN accepted_by TEXT REFERENCES users(id);
+   ALTER TABLE errands ADD COLUMN accepted_at TEXT;`,
 ];
 
 export function openDb(file: string | ':memory:'): Db {

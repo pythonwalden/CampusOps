@@ -1,7 +1,7 @@
 // HTTP 接口契约：请求体用 zod 在服务端校验；响应 DTO 用 TS 类型，前后端共用这一份。
 import { z } from 'zod';
 import type { PendingStatus, RunStatus, StepType } from './constants';
-import type { ToolName } from './schemas';
+import { toolSchemas, type ToolName } from './schemas';
 import { MAX_MESSAGE_CHARS } from './constants';
 
 // ---------- 请求 ----------
@@ -17,6 +17,12 @@ export const confirmBody = z.object({
 export type ConfirmBody = z.infer<typeof confirmBody>;
 
 export const emptyBody = z.object({}).passthrough();
+
+// 手工办事表单：与 Agent 使用同一套字段约束，但不走确认/运行记录。
+export const manualReservationBody = toolSchemas.reserve_room;
+export type ManualReservationBody = z.infer<typeof manualReservationBody>;
+export const manualErrandBody = toolSchemas.create_errand;
+export type ManualErrandBody = z.infer<typeof manualErrandBody>;
 
 // ---------- 错误信封 ----------
 
@@ -82,10 +88,15 @@ export interface ErrandView {
   reward_yuan: number;
   deadline: string;
   note: string;
-  status: 'open' | 'cancelled';
+  status: 'open' | 'accepted' | 'cancelled';
   created_at: string;
   cancelled_at: string | null;
   run_seq: number | null;
+  owner_id: string;
+  owner_name: string;
+  accepted_by: string | null;
+  accepted_by_name: string | null;
+  accepted_at: string | null;
 }
 
 /** 确认后由服务端按数据库行生成的回执（不经过模型） */

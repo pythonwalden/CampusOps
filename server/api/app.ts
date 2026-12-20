@@ -3,11 +3,12 @@ import type { Context } from 'hono';
 import type { Db } from '../db';
 import { dateInRange, isValidDate, nowIso, todayStr } from '../clock';
 import { randomToken, randomHex, sha256 } from '../util/crypto';
-import { listReservations } from '../domain/reservations';
-import { listErrands } from '../domain/errands';
+import { listReservations, reserveRoom, cancelReservation } from '../domain/reservations';
+import { listErrands, listErrandBoard, createErrand, cancelErrand, acceptErrand, releaseErrand } from '../domain/errands';
+import { DomainError } from '../domain/common';
 import type { HealthView, SessionView } from '../../shared/api';
 import type { LlmProvider } from '../../shared/llm';
-import { messageBody, confirmBody, emptyBody, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
+import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErrandBody, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
 import { createRun, continueRun } from '../agent/runtime';
 import { OpenAICompatibleProvider } from '../llm/openai';
 import { RuleMockProvider } from '../llm/mock';
@@ -77,6 +78,36 @@ export function createApp(options: AppOptions): CampusApp {
   });
   app.get('/api/my/reservations',(c) => c.json({reservations:listReservations({db,userId:c.get('userId'),now:clock()})}));
   app.get('/api/my/errands',(c) => c.json({errands:listErrands({db,userId:c.get('userId'),now:clock()})}));
+  // 手工办事：表单直接写入，不经过模型，也不需要确认令牌。
+  app.get('/api/errands',(c) => c.json({errands:listErrandBoard({db,userId:c.get('userId'),now:clock()})}));
+  app.post('/api/reservations',async c=>{
+    const parsed=manualReservationBody.safeParse(await c.req.json().catch(()=>null));
+    if(!parsed.success) return error(c,400,'invalid_request','请检查预约信息是否完整');
+    try { const reservation=reserveRoom({db,userId:c.get('userId'),now:clock()},parsed.data); return c.json({reservation},201); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
+  app.post('/api/reservations/:id/cancel',c=>{
+    try { const reservation=cancelReservation({db,userId:c.get('userId'),now:clock()},{reservation_id:c.req.param('id')}); return c.json({reservation}); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
+  app.post('/api/errands',async c=>{
+    const parsed=manualErrandBody.safeParse(await c.req.json().catch(()=>null));
+    if(!parsed.success) return error(c,400,'invalid_request','请检查跑腿信息是否完整');
+    try { const errand=createErrand({db,userId:c.get('userId'),now:clock()},parsed.data); return c.json({errand},201); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
+  app.post('/api/errands/:id/accept',c=>{
+    try { return c.json({errand:acceptErrand({db,userId:c.get('userId'),now:clock()},c.req.param('id'))}); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
+  app.post('/api/errands/:id/release',c=>{
+    try { return c.json({errand:releaseErrand({db,userId:c.get('userId'),now:clock()},c.req.param('id'))}); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
+  app.post('/api/errands/:id/cancel',c=>{
+    try { return c.json({errand:cancelErrand({db,userId:c.get('userId'),now:clock()},{errand_id:c.req.param('id')})}); }
+    catch(e){ if(e instanceof DomainError) return error(c,e.status,e.code,e.message); throw e; }
+  });
   const runForUser=(id:string,userId:string)=>db.get<Record<string,unknown>>('SELECT * FROM runs WHERE id=? AND user_id=?',id,userId);
   const runView=(id:string,userId:string):RunView|null=>{
     const raw=runForUser(id,userId); if(!raw) return null;
