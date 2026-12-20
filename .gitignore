@@ -19,6 +19,7 @@ data/
 # 测试与工具输出
 coverage/
 .vite/
+qa-artifacts/
 tmp/
 temp/
 *.log

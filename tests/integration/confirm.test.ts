@@ -17,7 +17,7 @@ const call=(name:string,args:unknown,id='c1')=>({id,type:'function' as const,fun
 const reserve={room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'18:00',party_size:4,purpose:'讨论'};
 const errand={pickup:'图书馆',dropoff:'A03',item:'材料',reward_yuan:6,deadline:'2026-12-21T17:30'};
 async function stage(actions:Array<{name:string;args:unknown}>,owner=user){
-  const p=new ScriptedMockProvider([assistant(null,actions.map((a,i)=>call(a.name,a.args,`c${i}`)))]);
+  const p=new ScriptedMockProvider([assistant(null,actions.map((a,i)=>call(a.name,a.args,`c${i}`))),assistant('方案已登记，请确认。')]);
   return createRun({db,provider:p,userId:owner,now:()=>now},'请处理事务');
 }
 it('confirms atomically and duplicate token returns the same receipt without duplicate writes',async()=>{

@@ -21,12 +21,33 @@ it('executes a read-only request and persists usage and trace',async()=>{
   const row=db.get<{usage:string;turns_used:number}>('SELECT usage,turns_used FROM runs WHERE id=?',r.runId)!; expect(row.turns_used).toBe(2); expect(JSON.parse(row.usage).model_calls).toBe(2);
   expect(db.get<{n:number}>('SELECT COUNT(*) n FROM run_steps WHERE run_seq=?',r.seq)?.n).toBeGreaterThan(3);
 });
+it('anchors relative dates to the current Shanghai date in the system prompt',async()=>{
+  const p=new ScriptedMockProvider([assistant('明天是 2026-12-21。')]);
+  await createRun(opts(p),'明天下午想约一个研讨间');
+  expect(p.seen[0]!.messages[0]).toMatchObject({role:'system'});
+  expect(p.seen[0]!.messages[0]!.content).toContain('今天是 2026-12-20');
+  expect(p.seen[0]!.messages[0]!.content).toContain('相对日期');
+});
 it('stages writes and never writes a domain row before confirmation',async()=>{
-  const p=new ScriptedMockProvider([assistant(null,[call('reserve_room',{room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'18:00',party_size:4,purpose:'讨论'}),call('create_errand',{pickup:'图书馆',dropoff:'A03',item:'材料',reward_yuan:6,deadline:'2026-12-21T17:30'},'call-2')])]);
+  const p=new ScriptedMockProvider([assistant(null,[call('reserve_room',{room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'18:00',party_size:4,purpose:'讨论'}),call('create_errand',{pickup:'图书馆',dropoff:'A03',item:'材料',reward_yuan:6,deadline:'2026-12-21T17:30'},'call-2')]),assistant('方案已登记，请确认。')]);
   const r=await createRun(opts(p),'约房间并发跑腿'); expect(r.status).toBe('AWAITING_CONFIRMATION'); expect(r.confirmationToken).toHaveLength(43);
   expect(db.get<{n:number}>('SELECT COUNT(*) n FROM pending_actions WHERE run_seq=?',r.seq)?.n).toBe(2);
   expect(db.get<{n:number}>('SELECT COUNT(*) n FROM reservations WHERE user_id=?',userId)?.n).toBe(0); expect(db.get<{n:number}>('SELECT COUNT(*) n FROM errands WHERE user_id=?',userId)?.n).toBe(0);
   expect(db.get<{token_hash:string}>('SELECT token_hash FROM run_batches WHERE run_seq=?',r.seq)?.token_hash).not.toBe(r.confirmationToken);
+});
+it('continues after an early staged write so a later turn can add the missing reservation',async()=>{
+  const p=new ScriptedMockProvider([
+    assistant(null,[call('list_rooms',{date:'2026-12-21',start:'15:00',end:'17:00',min_capacity:4,amenities:['outlets']}),call('create_errand',{pickup:'图书馆',dropoff:'A03',item:'材料',reward_yuan:6,deadline:'2026-12-21T17:30'},'call-2')]),
+    assistant(null,[call('reserve_room',{room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'18:00',party_size:4,purpose:'讨论'},'call-3')]),
+    assistant('方案已登记，请确认。'),
+  ]);
+  const r=await createRun(opts(p),'先改16:00约房再顺路跑腿');
+  expect(r.status).toBe('AWAITING_CONFIRMATION');
+  const pending=db.all<{action_type:string}>('SELECT action_type FROM pending_actions WHERE run_seq=? ORDER BY position',r.seq).map(a=>a.action_type);
+  expect(pending).toEqual(['create_errand','reserve_room']);
+  expect(p.seen).toHaveLength(3);
+  expect(db.get<{n:number}>('SELECT COUNT(*) n FROM reservations WHERE user_id=?',userId)?.n).toBe(0);
+  expect(db.get<{n:number}>('SELECT COUNT(*) n FROM errands WHERE user_id=?',userId)?.n).toBe(0);
 });
 it('asks for missing information and continues on the same run with saved context',async()=>{
   const p=new ScriptedMockProvider([assistant(null,[call('ask_user',{question:'请问用途是什么？',missing:['purpose']})]),assistant('收到。')]);

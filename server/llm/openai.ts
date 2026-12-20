@@ -25,10 +25,11 @@ export class OpenAICompatibleProvider implements LlmProvider {
         let payload: unknown; try { payload=await response.json(); } catch { throw new LlmError('protocol','模型服务返回了无效 JSON',false); }
         const obj=payload as {choices?:Array<{message?:{role?:string;content?:unknown;tool_calls?:Array<{id?:string;type?:string;function?:{name?:string;arguments?:string}}>};finish_reason?:string}>;usage?:{prompt_tokens?:number;completion_tokens?:number;total_tokens?:number};model?:string};
         const m=obj?.choices?.[0]?.message;
-        if(!m || m.role!=='assistant' || (m.content!==null && typeof m.content!=='string') || (m.tool_calls!==undefined && !Array.isArray(m.tool_calls))) throw new LlmError('protocol','模型服务响应结构无效',false);
+        // OpenAI-compatible gateways may omit `content` entirely on a pure tool-call turn.
+        if(!m || m.role!=='assistant' || (m.content!==undefined && m.content!==null && typeof m.content!=='string') || (m.tool_calls!==undefined && !Array.isArray(m.tool_calls))) throw new LlmError('protocol','模型服务响应结构无效',false);
         const calls:ToolCall[]=(m.tool_calls ?? []).map(x=>({id:String(x.id ?? ''),type:'function',function:{name:String(x.function?.name ?? ''),arguments:String(x.function?.arguments ?? '')}}));
         if(calls.some(x=>!x.id||!x.function.name)) throw new LlmError('protocol','模型工具调用结构无效',false);
-        const message:ChatMessage={role:'assistant',content:m.content as string|null,...(calls.length?{tool_calls:calls}:{})};
+        const message:ChatMessage={role:'assistant',content:(m.content ?? null) as string|null,...(calls.length?{tool_calls:calls}:{})};
         return {message,usage:{prompt_tokens:obj.usage?.prompt_tokens ?? 0,completion_tokens:obj.usage?.completion_tokens ?? 0,total_tokens:obj.usage?.total_tokens ?? 0},model:obj.model ?? this.model,finish_reason:obj.choices?.[0]?.finish_reason ?? null,duration_ms:Date.now()-start};
       } catch(e) {
         if(e instanceof LlmError) { if(e.retryable && attempt===0) {last=e;continue;} throw e; }

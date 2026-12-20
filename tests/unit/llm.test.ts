@@ -29,4 +29,10 @@ describe('OpenAI compatible provider', () => {
     const p=new OpenAICompatibleProvider({baseUrl:'http://x',apiKey:'s',model:'m',fetcher:async()=>Response.json({choices:[]})});
     await expect(p.chat({messages:[],tools:[]})).rejects.toMatchObject({kind:'protocol'});
   });
+  it('accepts a tool-call turn when the gateway omits content',async()=>{
+    const p=new OpenAICompatibleProvider({baseUrl:'http://x',apiKey:'s',model:'m',fetcher:async()=>Response.json({choices:[{message:{role:'assistant',tool_calls:[{id:'call_1',type:'function',function:{name:'list_rooms',arguments:'{}'}}]},finish_reason:'tool_calls'}]})});
+    const result=await p.chat({messages:[],tools:[]});
+    expect(result.message.content).toBeNull();
+    expect(result.message.tool_calls?.[0]?.function.name).toBe('list_rooms');
+  });
 });

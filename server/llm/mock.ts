@@ -21,7 +21,8 @@ export class RuleMockProvider implements LlmProvider {
     const last=request.messages.at(-1); const text=[...request.messages].reverse().find(m=>m.role==='user')?.content ?? '';
     const original=request.messages.filter(m=>m.role==='user').map(m=>m.content??'').join(' '), date=addDays(todayStr(this.now()),1);
     if(last?.role==='tool') {
-      let data: {rooms?:Array<{id:string}>}={};try{data=JSON.parse(last.content??'{}') as typeof data;}catch{}
+      let data: {rooms?:Array<{id:string}>;staged?:boolean}={};try{data=JSON.parse(last.content??'{}') as typeof data;}catch{}
+      if(data.staged) return assistant('方案已整理好，请确认后执行。');
       const calls:NonNullable<ChatResult['message']['tool_calls']>=[];
       if(data.rooms?.length && /预约|研讨间/.test(original)) calls.push({id:`call-${Date.now()}-r`,type:'function',function:{name:'reserve_room',arguments:JSON.stringify({room_id:data.rooms[0]!.id,date,start:'16:00',end:'18:00',party_size:4,purpose:'小组讨论'})}});
       if(data.rooms?.length && /跑腿/.test(original)) calls.push({id:`call-${Date.now()}-e`,type:'function',function:{name:'create_errand',arguments:JSON.stringify({pickup:'图书馆',dropoff:'A03 公寓',item:'一份材料',reward_yuan:6,deadline:`${date}T17:30`})}});

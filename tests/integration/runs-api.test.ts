@@ -16,7 +16,7 @@ async function session(app:ReturnType<typeof createApp>){const r=await app.reque
 const post=(app:ReturnType<typeof createApp>,url:string,cookie:string,body?:unknown,extra:Record<string,string>={})=>app.request(url,{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json',...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
 
 it('runs submit → same-run question → pending → confirm → receipt → my records',async()=>{
-  const provider=new ScriptedMockProvider([assistant(null,[call('ask_user',{question:'用途是什么？',missing:['purpose']})]),assistant(null,[call('reserve_room',reserve),call('create_errand',errand,'c2')])]);
+  const provider=new ScriptedMockProvider([assistant(null,[call('ask_user',{question:'用途是什么？',missing:['purpose']})]),assistant(null,[call('reserve_room',reserve),call('create_errand',errand,'c2')]),assistant('方案已登记，请确认。')]);
   const app=createApp({db,provider,now:fixed}),cookie=await session(app);
   const created=await post(app,'/api/runs?wait=1',cookie,{message:'明天约房间并发跑腿'},{'Idempotency-Key':'flow-key-0001'});
   const waiting=await created.json() as {run:{run_id:string;status:string};steps:unknown[]};expect(waiting.run.status).toBe('NEEDS_INPUT');
@@ -34,7 +34,7 @@ it('runs submit → same-run question → pending → confirm → receipt → my
   const repeat=await post(app,'/api/runs?wait=1',cookie,{message:'明天约房间并发跑腿'},{'Idempotency-Key':'flow-key-0001'});expect((await repeat.json() as typeof waiting).run.run_id).toBe(waiting.run.run_id);
 });
 it('supports cancellation and retry after a blocked confirmation batch',async()=>{
-  const provider=new ScriptedMockProvider([assistant(null,[call('reserve_room',reserve)]),assistant(null,[call('reserve_room',reserve)]),assistant(null,[call('reserve_room',reserve)])]);
+  const provider=new ScriptedMockProvider([assistant(null,[call('reserve_room',reserve)]),assistant('方案已登记，请确认。'),assistant(null,[call('reserve_room',reserve)]),assistant('方案已登记，请确认。'),assistant(null,[call('reserve_room',reserve)]),assistant('方案已登记，请确认。')]);
   const app=createApp({db,provider,now:fixed}),cookie=await session(app);
   const first=await post(app,'/api/runs?wait=1',cookie,{message:'约房'});const run=await first.json() as {run:{run_id:string};confirmation_token:string};
   const cancelled=await post(app,`/api/runs/${run.run.run_id}/cancel`,cookie,{});expect((await cancelled.json() as {run:{status:string}}).run.status).toBe('CANCELLED');
