@@ -48,6 +48,8 @@ const reservation = {
   end: '18:00',
   party_size: 4,
   purpose: '小组讨论',
+  contact_phone: '13800138000',
+  note: '需要一块白板擦',
 };
 const errand = {
   pickup: '图书馆',
@@ -56,6 +58,12 @@ const errand = {
   reward_yuan: 6,
   deadline: `${tomorrow}T17:30`,
   note: '到了放门卫处',
+  contact_phone: '13900139000',
+  pickup_code: '取件码 3-1-2',
+  item_category: '文件资料',
+  item_size: '较大',
+  handoff: '放指定位置',
+  fragile: true,
 };
 
 it('lets a person book a room directly, then cancel their own booking and release the slot', async () => {
@@ -65,8 +73,10 @@ it('lets a person book a room directly, then cancel their own booking and releas
 
   const created = await post(app, '/api/reservations', a.cookie, reservation);
   expect(created.status).toBe(201);
-  const { reservation: booked } = (await created.json()) as { reservation: { reservation_id: string; status: string } };
+  const { reservation: booked } = (await created.json()) as { reservation: { reservation_id: string; status: string; contact_phone: string; note: string } };
   expect(booked.status).toBe('active');
+  expect(booked.contact_phone).toBe('13800138000');
+  expect(booked.note).toBe('需要一块白板擦');
   expect((await post(app, '/api/reservations', b.cookie, reservation)).status).toBe(409);
 
   // Another visitor cannot cancel a booking that isn't theirs.
@@ -95,12 +105,16 @@ it('supports the full manual errand loop: post, discover, accept, release, and c
 
   const created = await post(app, '/api/errands', a.cookie, errand);
   expect(created.status).toBe(201);
-  const { errand: made } = (await created.json()) as { errand: { errand_id: string; status: string; owner_id: string; owner_name: string } };
+  const { errand: made } = (await created.json()) as { errand: { errand_id: string; status: string; owner_id: string; owner_name: string; contact_phone: string; pickup_code: string } };
   expect(made).toMatchObject({ status: 'open', owner_id: a.user.id });
   expect(made.owner_name).toBeTruthy();
+  expect(made.contact_phone).toBe('13900139000');
+  expect(made.pickup_code).toBe('取件码 3-1-2');
 
-  const board = (await (await get(app, '/api/errands', b.cookie)).json()) as { errands: Array<{ errand_id: string; status: string }> };
+  const board = (await (await get(app, '/api/errands', b.cookie)).json()) as { errands: Array<{ errand_id: string; status: string; contact_phone: string | null; pickup_code: string | null; item_category: string; fragile: boolean }> };
   expect(board.errands.find(e => e.errand_id === made.errand_id)?.status).toBe('open');
+  // 广场只给“接单前的关系人”看公开信息；手机号、取件码不能泄露给路人。
+  expect(board.errands.find(e => e.errand_id === made.errand_id)).toMatchObject({ contact_phone: null, pickup_code: null, item_category: '文件资料', fragile: true });
 
   const own = await post(app, `/api/errands/${made.errand_id}/accept`, a.cookie);
   expect(own.status).toBe(409);
@@ -109,6 +123,8 @@ it('supports the full manual errand loop: post, discover, accept, release, and c
   const accepted = await post(app, `/api/errands/${made.errand_id}/accept`, b.cookie);
   expect(accepted.status).toBe(200);
   expect(await accepted.json()).toMatchObject({ errand: { status: 'accepted', accepted_by: b.user.id, accepted_by_name: b.user.display_name } });
+  const acceptedBody = (await (await get(app, '/api/errands', b.cookie)).json()) as { errands: Array<{ errand_id: string; contact_phone: string | null; pickup_code: string | null }> };
+  expect(acceptedBody.errands.find(e => e.errand_id === made.errand_id)).toMatchObject({ contact_phone: '13900139000', pickup_code: '取件码 3-1-2' });
 
   const late = await post(app, `/api/errands/${made.errand_id}/accept`, c.cookie);
   expect(late.status).toBe(409);
@@ -119,7 +135,9 @@ it('supports the full manual errand loop: post, discover, accept, release, and c
 
   const released = await post(app, `/api/errands/${made.errand_id}/release`, b.cookie);
   expect(released.status).toBe(200);
-  expect(await released.json()).toMatchObject({ errand: { status: 'open', accepted_by: null, accepted_by_name: null } });
+  const releasedBody = (await released.json()) as { errand: { status: string; accepted_by: string | null; accepted_by_name: string | null; contact_phone: string | null } };
+  expect(releasedBody).toMatchObject({ errand: { status: 'open', accepted_by: null, accepted_by_name: null } });
+  expect(releasedBody.errand.contact_phone).toBeNull();
 
   const cancelled = await post(app, `/api/errands/${made.errand_id}/cancel`, a.cookie);
   expect(cancelled.status).toBe(200);
@@ -136,6 +154,8 @@ it('validates manual input and refuses to accept an expired or cancelled errand'
   expect((await post(app, '/api/reservations', a.cookie, { ...reservation, start: '16:15' })).status).toBe(400);
   expect((await post(app, '/api/errands', a.cookie, { ...errand, reward_yuan: 0 })).status).toBe(400);
   expect((await post(app, '/api/errands', a.cookie, { ...errand, deadline: '2026-12-20T11:00' })).status).toBe(400);
+  expect((await post(app, '/api/errands', a.cookie, { ...errand, contact_phone: undefined })).status).toBe(400);
+  expect((await post(app, '/api/errands', a.cookie, { ...errand, contact_phone: '12345' })).status).toBe(400);
 
   const created = (await (await post(app, '/api/errands', a.cookie, errand)).json()) as { errand: { errand_id: string } };
   await post(app, `/api/errands/${created.errand.errand_id}/cancel`, a.cookie);

@@ -19,10 +19,20 @@ export type ConfirmBody = z.infer<typeof confirmBody>;
 export const emptyBody = z.object({}).passthrough();
 
 // 手工办事表单：与 Agent 使用同一套字段约束，但不走确认/运行记录。
-export const manualReservationBody = toolSchemas.reserve_room;
+// 联系方式是人工场景的必填项；模型工具那边保持可选，避免旧测试 / 旧对话被迫编造手机号。
+export const manualReservationBody = toolSchemas.reserve_room.extend({
+  contact_phone: toolSchemas.reserve_room.shape.contact_phone.unwrap(),
+});
 export type ManualReservationBody = z.infer<typeof manualReservationBody>;
-export const manualErrandBody = toolSchemas.create_errand;
+export const manualErrandBody = toolSchemas.create_errand.extend({
+  contact_phone: toolSchemas.create_errand.shape.contact_phone.unwrap(),
+});
 export type ManualErrandBody = z.infer<typeof manualErrandBody>;
+
+export const advisorBody = z.object({
+  question: z.string().trim().min(2, '问题至少写 2 个字').max(300, '问题最多 300 字'),
+});
+export type AdvisorBody = z.infer<typeof advisorBody>;
 
 // ---------- 错误信封 ----------
 
@@ -73,6 +83,8 @@ export interface ReservationView {
   end: string;
   party_size: number;
   purpose: string;
+  contact_phone: string;
+  note: string;
   status: 'active' | 'cancelled';
   created_at: string;
   cancelled_at: string | null;
@@ -97,6 +109,24 @@ export interface ErrandView {
   accepted_by: string | null;
   accepted_by_name: string | null;
   accepted_at: string | null;
+  contact_phone: string | null;
+  pickup_code: string | null;
+  item_category: string;
+  item_size: string;
+  handoff: string;
+  fragile: boolean;
+}
+
+export interface AdvisorReference {
+  id: string;
+  title: string;
+}
+
+export interface AdvisorView {
+  answer: string;
+  mode: 'model' | 'handbook';
+  references: AdvisorReference[];
+  notice: string;
 }
 
 /** 确认后由服务端按数据库行生成的回执（不经过模型） */

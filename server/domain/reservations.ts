@@ -5,8 +5,8 @@ import { DomainError, inTransaction, nextCode, parseId } from './common';
 import { validateRoomInterval, type RoomRow } from './rooms';
 
 export interface DomainContext { db: Db; userId: string; now?: Date; runSeq?: number }
-export interface ReservationRecord { reservation_id: string; room_id: string; room_name: string; location: string; date: string; start: string; end: string; party_size: number; purpose: string; status: 'active'|'cancelled'; created_at: string; cancelled_at: string|null; run_seq: number|null }
-function view(r: Record<string, unknown>): ReservationRecord { return { reservation_id: String(r.code), room_id: String(r.room_id), room_name: String(r.room_name), location: String(r.location), date: String(r.date), start: fmtHHMM(Number(r.start_min)), end: fmtHHMM(Number(r.end_min)), party_size: Number(r.party_size), purpose: String(r.purpose), status: r.status as 'active'|'cancelled', created_at: String(r.created_at), cancelled_at: r.cancelled_at as string|null, run_seq: r.run_seq as number|null }; }
+export interface ReservationRecord { reservation_id: string; room_id: string; room_name: string; location: string; date: string; start: string; end: string; party_size: number; purpose: string; contact_phone: string; note: string; status: 'active'|'cancelled'; created_at: string; cancelled_at: string|null; run_seq: number|null }
+function view(r: Record<string, unknown>): ReservationRecord { return { reservation_id: String(r.code), room_id: String(r.room_id), room_name: String(r.room_name), location: String(r.location), date: String(r.date), start: fmtHHMM(Number(r.start_min)), end: fmtHHMM(Number(r.end_min)), party_size: Number(r.party_size), purpose: String(r.purpose), contact_phone: String(r.contact_phone ?? ''), note: String(r.note ?? ''), status: r.status as 'active'|'cancelled', created_at: String(r.created_at), cancelled_at: r.cancelled_at as string|null, run_seq: r.run_seq as number|null }; }
 function select(db: Db, userId: string, code: string) { return db.get('SELECT x.*, r.name AS room_name, r.location FROM reservations x JOIN rooms r ON r.id=x.room_id WHERE x.user_id=? AND x.code=?', userId, code); }
 export function reserveRoom(ctx: DomainContext, input: ToolParams['reserve_room']): ReservationRecord {
   const now = ctx.now ?? new Date();
@@ -20,7 +20,7 @@ export function reserveRoom(ctx: DomainContext, input: ToolParams['reserve_room'
     if (input.date === todayStr(now) && start <= Math.floor((now.getTime() + 8 * 3600000) / 60000) % 1440) throw new DomainError('invalid_time', '不能预约已经开始的时段');
     if (ctx.db.get("SELECT 1 FROM reservations WHERE room_id=? AND date=? AND status='active' AND start_min < ? AND end_min > ?", input.room_id, input.date, end, start)) throw new DomainError('slot_conflict', '该时段已被占用', 409);
     const at = now.toISOString(), code = nextCode(ctx.db, 'RSV', todayStr(now));
-    const id = ctx.db.run("INSERT INTO reservations (code,user_id,room_id,date,start_min,end_min,party_size,purpose,status,source,run_seq,created_at) VALUES (?,?,?,?,?,?,?,?,'active','agent',?,?)", code, ctx.userId, input.room_id, input.date, start, end, input.party_size, input.purpose, ctx.runSeq ?? null, at).lastInsertRowid;
+    const id = ctx.db.run("INSERT INTO reservations (code,user_id,room_id,date,start_min,end_min,party_size,purpose,contact_phone,note,status,source,run_seq,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,'active','agent',?,?)", code, ctx.userId, input.room_id, input.date, start, end, input.party_size, input.purpose, input.contact_phone ?? '', input.note ?? '', ctx.runSeq ?? null, at).lastInsertRowid;
     for (let m = start; m < end; m += 30) ctx.db.run('INSERT INTO reservation_slots (room_id,date,start_min,reservation_id) VALUES (?,?,?,?)', input.room_id, input.date, m, id);
     return view(select(ctx.db, ctx.userId, code)!);
   });

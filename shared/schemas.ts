@@ -36,6 +36,16 @@ export const localDateTime = z
   .regex(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/, '截止时间需要是 YYYY-MM-DDTHH:MM')
   .describe('截止时间，必填，格式 YYYY-MM-DDTHH:MM（必须带明确日期，Asia/Shanghai）。用户没说就先问');
 
+export const contactPhone = z
+  .string()
+  .trim()
+  .regex(/^1[3-9]\d{9}$/, '请填写 11 位手机号')
+  .describe('联系手机号，11 位。仅发布者与接单的同学可见');
+
+export const errandCategories = ['快递包裹', '餐食饮品', '文件资料', '药品', '其他'] as const;
+export const errandSizes = ['小巧', '普通', '较大', '不规则'] as const;
+export const errandHandoffs = ['当面交付', '放指定位置', '放门卫/前台', '其他'] as const;
+
 export const toolSchemas = {
   list_rooms: z.object({
     date: isoDate,
@@ -57,6 +67,8 @@ export const toolSchemas = {
     end: hhmm.describe('结束时间（不含）'),
     party_size,
     purpose: z.string().trim().min(1, '用途必填').max(60).describe('用途，必填。用户没说就先用 ask_user 问，不要编造'),
+    contact_phone: contactPhone.optional(),
+    note: z.string().trim().max(120).optional().describe('预约备注，可省略，如无障碍需求、携带设备'),
   }),
   cancel_reservation: z.object({
     reservation_id: z
@@ -71,6 +83,12 @@ export const toolSchemas = {
     reward_yuan: rewardYuan,
     deadline: localDateTime,
     note: z.string().trim().max(120).optional().describe('备注，可省略'),
+    contact_phone: contactPhone.optional(),
+    pickup_code: z.string().trim().max(30).optional().describe('取件码 / 取餐号 / 取药号，只有发布者和接单同学能看见'),
+    item_category: z.enum(errandCategories).optional().describe('物品类别'),
+    item_size: z.enum(errandSizes).optional().describe('物品大小'),
+    handoff: z.enum(errandHandoffs).optional().describe('交付方式'),
+    fragile: z.boolean().optional().describe('是否易碎、需要小心拿'),
   }),
   cancel_errand: z.object({
     errand_id: z.string().min(1).describe('跑腿单号，形如 ERR-YYYYMMDD-NNNN。不确定是哪一单时先用 list_my_errands 查'),

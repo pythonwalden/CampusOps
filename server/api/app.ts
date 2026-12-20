@@ -8,13 +8,14 @@ import { listErrands, listErrandBoard, createErrand, cancelErrand, acceptErrand,
 import { DomainError } from '../domain/common';
 import type { HealthView, SessionView } from '../../shared/api';
 import type { LlmProvider } from '../../shared/llm';
-import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErrandBody, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
+import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErrandBody, advisorBody, type AdvisorView, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
 import { createRun, continueRun } from '../agent/runtime';
 import { OpenAICompatibleProvider } from '../llm/openai';
 import { RuleMockProvider } from '../llm/mock';
 import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
 import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
 import { availabilityView } from '../domain/availability';
+import { ADVISOR_NOTICE, handbookAnswer, searchHandbook } from '../../shared/handbook';
 
 const COOKIE = 'campusops_session';
 export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string; secureCookies?: boolean }
@@ -124,6 +125,40 @@ export function createApp(options: AppOptions): CampusApp {
     if(minute>=RATE_LIMIT_PER_MINUTE||recent.length>=RATE_LIMIT_PER_HOUR) return false;
     recent.push(now);rateHistory.set(key,recent);return true;
   };
+  app.post('/api/advisor', async c => {
+    if (!rate(c)) return error(c, 429, 'rate_limited', '问得太快啦，请稍等一会儿再试');
+    const parsed = advisorBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return error(c, 400, 'invalid_request', '请把问题写清楚一些');
+    const question = parsed.data.question;
+    const hits = searchHandbook(question, 2);
+    const references = hits.map(h => ({ id: h.id, title: h.title }));
+    let view: AdvisorView = { answer: handbookAnswer(hits), mode: 'handbook', references, notice: ADVISOR_NOTICE };
+    if (hits.length > 0 && provider.id !== 'mock') {
+      try {
+        const material = hits.map(h => `【${h.title}】\n${h.body}`).join('\n\n');
+        const result = await provider.chat({
+          messages: [
+            {
+              role: 'system',
+              content: '你是“小航”，CampusOps 的 AI 辅导员。用简洁、温和、自然的中文回答校内事务，像一位耐心的学长/学姐。只能依据下面的示例手册内容作答，不要补充手册没有写明的时间、地点、电话、处罚或制度；手册没写就直说不知道。不要用“作为AI”之类的套话。先用一两句话回答，再给 2–4 条短步骤；总字数不超过 180 字。不要假装掌握学校官方信息。',
+            },
+            { role: 'user', content: `示例手册资料：\n${material}\n\n同学的问题：${question}` },
+          ],
+          tools: [],
+        });
+        const answer = result.message.content?.trim();
+        if (answer) view = { answer, mode: 'model', references, notice: ADVISOR_NOTICE };
+      } catch {
+        view = {
+          answer: handbookAnswer(hits),
+          mode: 'handbook',
+          references,
+          notice: `${ADVISOR_NOTICE} 当前模型连接不稳定，这次先给出示例手册原文。`,
+        };
+      }
+    }
+    return c.json(view);
+  });
   const startRun=(promise:Promise<{runId:string;confirmationToken:string|null}>,idempotency?:{key:string;userId:string})=>{
     promise.then(result=>{if(result.confirmationToken)confirmationTokens.set(result.runId,result.confirmationToken);if(idempotency)db.run('UPDATE idempotency_keys SET result=? WHERE key=?',JSON.stringify({run_id:result.runId}),idempotency.key);}).catch(()=>{});
   };

@@ -226,6 +226,15 @@ const MIGRATIONS: string[] = [
   // v3：跑腿可以由其他同学接单；接单人和时间保存在原记录上。
   `ALTER TABLE errands ADD COLUMN accepted_by TEXT REFERENCES users(id);
    ALTER TABLE errands ADD COLUMN accepted_at TEXT;`,
+  // v4：人工流程也需要真实联系信息、取件信息和跑腿细节；手机号 / 取件码只对相关人可见。
+  `ALTER TABLE reservations ADD COLUMN contact_phone TEXT NOT NULL DEFAULT '';
+   ALTER TABLE reservations ADD COLUMN note TEXT NOT NULL DEFAULT '';
+   ALTER TABLE errands ADD COLUMN contact_phone TEXT NOT NULL DEFAULT '';
+   ALTER TABLE errands ADD COLUMN pickup_code TEXT NOT NULL DEFAULT '';
+   ALTER TABLE errands ADD COLUMN item_category TEXT NOT NULL DEFAULT '其他';
+   ALTER TABLE errands ADD COLUMN item_size TEXT NOT NULL DEFAULT '普通';
+   ALTER TABLE errands ADD COLUMN handoff TEXT NOT NULL DEFAULT '当面交付';
+   ALTER TABLE errands ADD COLUMN fragile INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(file: string | ':memory:'): Db {

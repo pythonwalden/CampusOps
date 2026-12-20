@@ -1,7 +1,8 @@
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { RunView, ReservationView, ErrandView, HealthView, AvailabilityBlock, AvailabilityRoom, AvailabilityView, SessionView } from '../shared/api';
+import type { RunView, ReservationView, ErrandView, HealthView, AvailabilityBlock, AvailabilityRoom, AvailabilityView, SessionView, AdvisorView } from '../shared/api';
+import { errandCategories, errandHandoffs, errandSizes } from '../shared/schemas';
 import { AvailabilityBoard } from './components/AvailabilityBoard';
 import { Icon } from './components/Icons';
 import { addDaysIso, dateTabLabel, initialBoardDate } from './lib/dates';
@@ -9,7 +10,10 @@ import './style.css';
 
 type Notice = { tone: 'ok' | 'err'; text: string };
 type Busy = null | 'booking' | 'errand' | 'refresh' | 'assistant' | 'confirm' | 'reset' | 'cancel';
-type ErrandForm = { pickup: string; dropoff: string; item: string; reward: string; deadline: string; note: string };
+type ErrandForm = { pickup: string; dropoff: string; item: string; reward: string; deadline: string; note: string; contactPhone: string; pickupCode: string; category: string; size: string; handoff: string; fragile: boolean };
+
+const PHONE_RE = /^1[3-9]\d{9}$/;
+const ADVISOR_PRESETS = ['发烧了怎么请假？', '校园卡丢了怎么补办？', '图书馆研讨间有什么要注意的？'];
 
 const examples = [
   { label: '约研讨间 + 发跑腿', prompt: '明天下午 15:00 优先约 4 人研讨间 2 小时，要插座；没有就改 16:00。用途是小组讨论。顺便从图书馆取一份材料送到 A03 公寓，跑腿费 6 元，17:30 前送到。' },
@@ -58,11 +62,10 @@ function App() {
   const [boardErrands, setBoardErrands] = useState<ErrandView[]>([]);
   const [errandsLoading, setErrandsLoading] = useState(true);
   const [errandsError, setErrandsError] = useState('');
-  const [providerMode, setProviderMode] = useState<'mock' | 'real' | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [booking, setBooking] = useState({ roomId: '', start: '', end: '', partySize: '4', purpose: '' });
+  const [booking, setBooking] = useState({ roomId: '', start: '', end: '', partySize: '4', purpose: '', contactPhone: '', note: '' });
   const [bookingNote, setBookingNote] = useState<Notice | null>(null);
-  const [errandForm, setErrandForm] = useState<ErrandForm>({ pickup: '', dropoff: '', item: '', reward: '', deadline: '', note: '' });
+  const [errandForm, setErrandForm] = useState<ErrandForm>({ pickup: '', dropoff: '', item: '', reward: '', deadline: '', note: '', contactPhone: '', pickupCode: '', category: errandCategories[0], size: errandSizes[1], handoff: errandHandoffs[0], fragile: false });
   const [errandNote, setErrandNote] = useState<Notice | null>(null);
   const [errandsNote, setErrandsNote] = useState<Notice | null>(null);
   const [mineNote, setMineNote] = useState<Notice | null>(null);
@@ -74,6 +77,12 @@ function App() {
   const [resetDone, setResetDone] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const runPanelRef = useRef<HTMLDivElement | null>(null);
+  const [advisorTab, setAdvisorTab] = useState<'ask' | 'fill'>('ask');
+  const [advisorOpen, setAdvisorOpen] = useState(false);
+  const [advisorQuestion, setAdvisorQuestion] = useState('');
+  const [advisorAnswer, setAdvisorAnswer] = useState<AdvisorView | null>(null);
+  const [advisorAsking, setAdvisorAsking] = useState(false);
+  const [advisorError, setAdvisorError] = useState('');
 
   const pending = run?.run.status === 'AWAITING_CONFIRMATION';
   const locked = busy !== null || run?.run.status === 'PLANNING';
@@ -100,6 +109,18 @@ function App() {
     } catch (e) { setErrandsError(errText(e)); }
     finally { setErrandsLoading(false); }
   };
+  const askAdvisor = async (preset?: string) => {
+    const question = (preset ?? advisorQuestion).trim();
+    if (!question || advisorAsking) return;
+    setAdvisorQuestion(question);
+    setAdvisorAsking(true);
+    setAdvisorError('');
+    setAdvisorAnswer(null);
+    try {
+      setAdvisorAnswer(await api<AdvisorView>('/api/advisor', { method: 'POST', body: JSON.stringify({ question }) }));
+    } catch (e) { setAdvisorError(errText(e)); }
+    finally { setAdvisorAsking(false); }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -111,7 +132,6 @@ function App() {
         setMe(s.user);
         const h = await api<HealthView>('/api/health');
         if (cancelled) return;
-        setProviderMode(h.llm.provider === 'mock' ? 'mock' : 'real');
         setToday(h.time.today);
         setSelectedDate(prev => prev || initialBoardDate(h.time.today, h.time.now));
         setErrandForm(prev => prev.deadline ? prev : { ...prev, deadline: `${addDaysIso(h.time.today, 1)}T18:00` });
@@ -171,16 +191,20 @@ function App() {
       setBookingNote({ tone: 'err', text: '请先把场地、开始和结束时间、用途填完整。' });
       return;
     }
+    if (!PHONE_RE.test(booking.contactPhone.trim())) {
+      setBookingNote({ tone: 'err', text: '请填一个 11 位手机号，方便场地管理方在临时调整时联系你。' });
+      return;
+    }
     setBusy('booking');
     setBookingNote(null);
     try {
       const result = await api<{ reservation: ReservationView }>('/api/reservations', {
         method: 'POST',
-        body: JSON.stringify({ room_id: booking.roomId, date: selectedDate, start: booking.start, end: booking.end, party_size: Number(booking.partySize), purpose: booking.purpose.trim() }),
+        body: JSON.stringify({ room_id: booking.roomId, date: selectedDate, start: booking.start, end: booking.end, party_size: Number(booking.partySize), purpose: booking.purpose.trim(), contact_phone: booking.contactPhone.trim(), note: booking.note.trim() }),
       });
       const r = result.reservation;
       setBookingNote({ tone: 'ok', text: `已预约：${r.room_name}，${r.date} ${r.start}–${r.end}，${r.party_size} 人。记录 ${r.reservation_id}。` });
-      setBooking(prev => ({ ...prev, start: '', end: '', purpose: '' }));
+      setBooking(prev => ({ ...prev, start: '', end: '', purpose: '', note: '' }));
       await reloadAfterChange();
     } catch (e) { setBookingNote({ tone: 'err', text: errText(e) }); }
     finally { setBusy(null); }
@@ -206,15 +230,19 @@ function App() {
       setErrandNote({ tone: 'err', text: '取件地点、送到哪里、是什么东西、跑腿费和截止时间都要填。' });
       return;
     }
+    if (!PHONE_RE.test(errandForm.contactPhone.trim())) {
+      setErrandNote({ tone: 'err', text: '请填一个 11 位手机号，方便接单的同学联系你。手机号只会给接单的人看。' });
+      return;
+    }
     setBusy('errand');
     setErrandNote(null);
     try {
       const result = await api<{ errand: ErrandView }>('/api/errands', {
         method: 'POST',
-        body: JSON.stringify({ pickup: errandForm.pickup.trim(), dropoff: errandForm.dropoff.trim(), item: errandForm.item.trim(), reward_yuan: Number(errandForm.reward), deadline: errandForm.deadline, note: errandForm.note.trim() }),
+        body: JSON.stringify({ pickup: errandForm.pickup.trim(), dropoff: errandForm.dropoff.trim(), item: errandForm.item.trim(), reward_yuan: Number(errandForm.reward), deadline: errandForm.deadline, note: errandForm.note.trim(), contact_phone: errandForm.contactPhone.trim(), pickup_code: errandForm.pickupCode.trim(), item_category: errandForm.category, item_size: errandForm.size, handoff: errandForm.handoff, fragile: errandForm.fragile }),
       });
       setErrandNote({ tone: 'ok', text: `已经发布到跑腿广场：${result.errand.item}，${money(result.errand.reward_yuan)}。` });
-      setErrandForm(prev => ({ ...prev, pickup: '', dropoff: '', item: '', reward: '', note: '' }));
+      setErrandForm(prev => ({ ...prev, pickup: '', dropoff: '', item: '', reward: '', note: '', pickupCode: '', fragile: false }));
       await reloadAfterChange();
     } catch (e) { setErrandNote({ tone: 'err', text: errText(e) }); }
     finally { setBusy(null); }
@@ -294,7 +322,7 @@ function App() {
       setMe(session.user);
       setRun(null); setMessage(''); setMine({ reservations: [], errands: [] });
       setBookingNote(null); setErrandNote(null); setErrandsNote(null); setMineNote(null);
-      setErrandForm(prev => ({ ...prev, reward: '', pickup: '', dropoff: '', item: '', note: '' }));
+      setErrandForm(prev => ({ ...prev, reward: '', pickup: '', dropoff: '', item: '', note: '', contactPhone: '', pickupCode: '', category: errandCategories[0], size: errandSizes[1], handoff: errandHandoffs[0], fragile: false }));
       setResetDone(true);
       await reloadAfterChange();
     } catch (e) { setError(errText(e)); }
@@ -303,13 +331,12 @@ function App() {
 
   const runStatusClass = receipt ? 'status--success' : pending || run?.run.status === 'NEEDS_INPUT' ? 'status--pending' : isError ? 'status--error' : run?.run.status === 'PLANNING' ? 'status--busy' : '';
   const requestText = String((run?.steps.find(s => s.type === 'user')?.data as { message?: string } | undefined)?.message ?? '');
-  const assistantNote = providerMode === 'mock' ? '规则演示' : providerMode === 'real' ? '已接入服务端模型' : '读取中';
 
   return <div className="app" id="top">
     <header className="site-header">
       <div className="topbar">
         <a className="wordmark" href="#top" aria-label="CampusOps 校园事务板首页"><span className="brand-mark"><Icon name="board" size={20} /></span><span className="brand-name">CampusOps<small>校园事务板</small></span></a>
-        <nav className="main-nav" aria-label="页面导航"><a href="#book">约场地</a><a href="#errands">跑腿广场</a><a href="#new-errand">发跑腿</a><a href="#mine">我的事务</a><a href="#assistant">代填助手</a></nav>
+        <nav className="main-nav" aria-label="页面导航"><a href="#book">约场地</a><a href="#errands">跑腿广场</a><a href="#new-errand">发跑腿</a><a href="#mine">我的事务</a><a href="#advisor" onClick={() => { setAdvisorOpen(true); setAdvisorTab('ask'); }}>小航 AI 辅导员</a></nav>
         <div className="top-actions">
           {today && <span className="today-chip"><Icon name="calendar" size={15} /><span>{dateLabel(today)}</span></span>}
           <button className="link-button reset" onClick={resetAll} disabled={locked}><Icon name="refresh" size={14} />换个身份</button>
@@ -322,7 +349,7 @@ function App() {
         <div>
           <p className="intro-kicker">校内办事 · 合成数据演示</p>
           <h1 id="intro-title">约场地，发跑腿，<br />顺手接个单。</h1>
-          <p className="intro-lead">自己点两下就能办。不想填表的话，页面最下面有代填助手。</p>
+          <p className="intro-lead">自己点两下就能办。拿不准流程，或者想少填几项，右边的小航可以帮你。</p>
         </div>
         <div className="hero-actions" aria-label="快捷入口"><a className="primary" href="#book">找场地 <Icon name="arrow" size={16} /></a><a className="btn-quiet" href="#new-errand">发一条跑腿</a></div>
       </section>
@@ -346,6 +373,10 @@ function App() {
                 <label>结束<select value={booking.end} onChange={e => setBooking(prev => ({ ...prev, end: e.target.value }))} disabled={locked}><option value="">请选择</option>{END_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}</select></label>
                 <label className="span-2">用途<input id="booking-purpose" value={booking.purpose} onChange={e => setBooking(prev => ({ ...prev, purpose: e.target.value }))} maxLength={60} placeholder="比如：小组讨论、读书会" disabled={locked} /></label>
               </div>
+              <div className="form-grid booking-extra">
+                <label>联系手机<input id="booking-phone" type="tel" inputMode="numeric" autoComplete="tel" value={booking.contactPhone} onChange={e => setBooking(prev => ({ ...prev, contactPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))} placeholder="11 位手机号，仅用于本单联系" maxLength={11} disabled={locked} /></label>
+                <label>给场地管理方的备注（选填）<input id="booking-note" value={booking.note} onChange={e => setBooking(prev => ({ ...prev, note: e.target.value }))} maxLength={120} placeholder="比如：需要接线板、有同学腿脚不便、会晚到 5 分钟" disabled={locked} /></label>
+              </div>
               <div className="form-actions"><span className="form-hint">也可以直接在下面的空档上点一下，场地和时间会自动带进来。</span><button type="submit" className="primary" disabled={!!locked}>{busy === 'booking' ? '正在预约…' : '确认预约'} <Icon name="arrow" size={16} /></button></div>
               {bookingNote && <div className={`inline-note ${bookingNote.tone}`} role="status">{bookingNote.text}</div>}
             </form>
@@ -366,6 +397,14 @@ function App() {
                 <label>跑腿费（元）<input type="number" min="0.5" max="200" step="0.5" value={errandForm.reward} onChange={e => setErrandForm(prev => ({ ...prev, reward: e.target.value }))} placeholder="6" disabled={locked} /></label>
                 <label>最晚送到<input type="datetime-local" value={errandForm.deadline} onChange={e => setErrandForm(prev => ({ ...prev, deadline: e.target.value }))} disabled={locked} /></label>
                 <label>备注（选填）<input value={errandForm.note} onChange={e => setErrandForm(prev => ({ ...prev, note: e.target.value }))} maxLength={120} placeholder="比如：不要香菜、放门卫处" disabled={locked} /></label>
+              </div>
+              <div className="form-grid errand-extra">
+                <label>联系手机<input id="errand-phone" type="tel" inputMode="numeric" autoComplete="tel" value={errandForm.contactPhone} onChange={e => setErrandForm(prev => ({ ...prev, contactPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))} placeholder="11 位手机号，接单后可见" maxLength={11} disabled={locked} /></label>
+                <label>取件码（选填）<input value={errandForm.pickupCode} onChange={e => setErrandForm(prev => ({ ...prev, pickupCode: e.target.value }))} maxLength={40} placeholder="例如：中通 5-2-1208" disabled={locked} /></label>
+                <label>物品类别<select value={errandForm.category} onChange={e => setErrandForm(prev => ({ ...prev, category: e.target.value as (typeof errandCategories)[number] }))} disabled={locked}>{errandCategories.map(category => <option key={category} value={category}>{category}</option>)}</select></label>
+                <label>物品大小<select value={errandForm.size} onChange={e => setErrandForm(prev => ({ ...prev, size: e.target.value as (typeof errandSizes)[number] }))} disabled={locked}>{errandSizes.map(size => <option key={size} value={size}>{size}</option>)}</select></label>
+                <label>怎么交接<select value={errandForm.handoff} onChange={e => setErrandForm(prev => ({ ...prev, handoff: e.target.value as (typeof errandHandoffs)[number] }))} disabled={locked}>{errandHandoffs.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
+                <label className="check-field"><input type="checkbox" checked={errandForm.fragile} onChange={e => setErrandForm(prev => ({ ...prev, fragile: e.target.checked }))} disabled={locked} /><span>易碎或怕压</span></label>
               </div>
               <div className="form-actions"><span className="form-hint">发布后可以在“我的事务”里撤销；别人接单后也能看到。</span><button type="submit" className="primary" disabled={!!locked}>{busy === 'errand' ? '正在发布…' : '发布到广场'} <Icon name="arrow" size={16} /></button></div>
               {errandNote && <div className={`inline-note ${errandNote.tone}`} role="status">{errandNote.text}</div>}
@@ -389,6 +428,13 @@ function App() {
                     <div className="errand-route"><span><Icon name="pin" size={13} />{errand.pickup}</span><Icon name="arrow" size={14} /><span>{errand.dropoff}</span></div>
                     <div className="errand-meta"><span>{errand.owner_name} 发布</span><span><Icon name="clock" size={13} />{deadlineLabel(errand.deadline)} 前</span>{errand.accepted_by_name && <span>{errand.accepted_by_name} 接了这单</span>}</div>
                     {errand.note && <p className="errand-note">“{errand.note}”</p>}
+                    {(mineOwned || mineAccepted) && errand.contact_phone && <div className="errand-details">
+                      <a className="contact-link" href={`tel:${errand.contact_phone}`}><Icon name="users" size={13} />联系 {errand.contact_phone}</a>
+                      {errand.pickup_code && <span>取件码：{errand.pickup_code}</span>}
+                      <span>{errand.item_category} · {errand.item_size} · {errand.handoff}</span>
+                      {errand.fragile && <span className="fragile-tag">易碎 / 怕压</span>}
+                    </div>}
+                    {!mineOwned && !mineAccepted && <p className="privacy-line">联系方式只对发布者和接单同学可见。</p>}
                   </div>
                   <div className="errand-side">
                     {errand.status === 'open' && !mineOwned && <button className="primary small" type="button" onClick={() => { void acceptErrand(errand); }} disabled={!!locked}>{busy === 'errand' ? '处理中…' : '接这单'}</button>}
@@ -401,16 +447,13 @@ function App() {
               })}
             </div>}
           </section>
-        </div>
-
-        <aside className="side" aria-label="我的事务和代填助手">
-          <section className="side-section" id="mine" aria-labelledby="mine-title">
+          <section className="side-section my-board" id="mine" aria-labelledby="mine-title">
             <div className="side-head"><div><h2 id="mine-title">我的事务</h2><span>{me ? `当前访客 · ${me.display_name}` : '正在建立本地访客…'}</span></div><button className="icon-button" type="button" aria-label="刷新我的事务" onClick={() => { void refreshAll(); }} disabled={!!locked}><Icon name="refresh" size={16} /></button></div>
             {mineNote && <div className={`inline-note ${mineNote.tone}`} role="status">{mineNote.text}</div>}
             <div className="record-group">
               <div className="record-group-title"><h3>我的场地预约</h3><span>{mine.reservations.filter(r => r.status === 'active').length} 条有效</span></div>
               {mine.reservations.length === 0 ? <p className="record-empty">还没有预约。上面选个空档试试。</p> : mine.reservations.map(r => <article className={`my-card ${r.status}`} key={r.reservation_id} data-res-id={r.reservation_id}>
-                <div><b>{r.room_name}</b><span>{r.date} · {r.start}–{r.end}</span><small>{r.party_size} 人 · {r.purpose}</small></div>
+                <div><b>{r.room_name}</b><span>{r.date} · {r.start}–{r.end}</span><small>{r.party_size} 人 · {r.purpose}</small>{r.contact_phone && <small>联系 {r.contact_phone}</small>}{r.note && <small>备注：{r.note}</small>}</div>
                 {r.status === 'active' ? <button className="text-action danger" type="button" onClick={() => { void cancelBooking(r); }} disabled={!!locked}>取消预约</button> : <span className="muted-tag">已取消</span>}
               </article>)}
             </div>
@@ -419,17 +462,47 @@ function App() {
               {myErrands.length === 0 ? <p className="record-empty">没有发过或接过的跑腿。</p> : myErrands.map(e => {
                 const owner = e.owner_id === me?.id;
                 return <article className={`my-card ${e.status}`} key={e.errand_id} data-errand-id={e.errand_id}>
-                  <div><div className="my-card-tag">{owner ? '我发布的' : '我接的'} · {errand_status_label(e.status)}</div><b>{e.item}</b><span>{e.pickup} → {e.dropoff}</span><small>{deadlineLabel(e.deadline)} 前 · {money(e.reward_yuan)}</small></div>
+                  <div><div className="my-card-tag">{owner ? '我发布的' : '我接的'} · {errand_status_label(e.status)}</div><b>{e.item}</b><span>{e.pickup} → {e.dropoff}</span><small>{deadlineLabel(e.deadline)} 前 · {money(e.reward_yuan)}</small>{e.contact_phone && <small>联系 {e.contact_phone}</small>}{e.pickup_code && <small>取件码：{e.pickup_code}</small>}<small>{e.item_category} · {e.item_size} · {e.handoff}{e.fragile ? ' · 易碎/怕压' : ''}</small></div>
                   {owner && e.status !== 'cancelled' && <button className="text-action danger" type="button" onClick={() => { void cancelErrand(e); }} disabled={!!locked}>撤销发布</button>}
                   {!owner && e.accepted_by === me?.id && e.status === 'accepted' && <button className="text-action" type="button" onClick={() => { void releaseErrand(e); }} disabled={!!locked}>取消接单</button>}
                 </article>;
               })}
             </div>
           </section>
+        </div>
 
-          <details className="assistant-card" id="assistant">
-            <summary><span className="assistant-icon"><Icon name="arrow" size={16} /></span><div><b>不想填表？让助理代填</b><small>可选 · {assistantNote}</small></div><Icon name="chevron" size={16} /></summary>
-            <div className="assistant-body">
+        <aside className={`advisor-dock${advisorOpen ? ' is-open' : ''}`} id="advisor" aria-label="小航 AI 辅导员">
+          <div className="advisor-head">
+            <span className="advisor-avatar" aria-hidden="true">航</span>
+            <div className="advisor-name"><span className="advisor-eyebrow">AI 辅导员</span><h2>小航</h2></div>
+            <span className="advisor-state"><i />在线</span>
+            <button type="button" className="advisor-close" aria-label="收起小航 AI 辅导员" onClick={() => setAdvisorOpen(false)}>×</button>
+          </div>
+          <p className="advisor-lead">校规、办事流程拿不准，先问一句。<br />也可以让我帮你起草预约或跑腿。</p>
+          <div className="advisor-tabs" role="tablist" aria-label="小航功能">
+            <button type="button" role="tab" id="advisor-tab-ask" aria-selected={advisorTab === 'ask'} aria-controls="advisor-panel-ask" className={advisorTab === 'ask' ? 'is-active' : ''} onClick={() => setAdvisorTab('ask')}>问校务</button>
+            <button type="button" role="tab" id="advisor-tab-fill" aria-selected={advisorTab === 'fill'} aria-controls="advisor-panel-fill" className={advisorTab === 'fill' ? 'is-active' : ''} onClick={() => setAdvisorTab('fill')}>帮我代填</button>
+          </div>
+          {advisorTab === 'ask' ? (
+            <div className="advisor-ask" id="advisor-panel-ask" role="tabpanel" aria-labelledby="advisor-tab-ask">
+              <div className="advisor-prompts">
+                {ADVISOR_PRESETS.map(preset => <button key={preset} type="button" className="advisor-prompt" onClick={() => { void askAdvisor(preset); }} disabled={advisorAsking}>{preset}</button>)}
+              </div>
+              <form className="advisor-form" onSubmit={e => { e.preventDefault(); void askAdvisor(); }}>
+                <label htmlFor="advisor-question">想问什么？</label>
+                <textarea id="advisor-question" value={advisorQuestion} onChange={e => setAdvisorQuestion(e.target.value.slice(0, 300))} placeholder="比如：发烧了怎么请假？校园卡丢了怎么办？" maxLength={300} rows={3} disabled={advisorAsking} />
+                <div className="advisor-form-row"><span>{advisorQuestion.length}/300 · 不要填身份证号等敏感信息</span><button type="submit" className="primary small" disabled={!advisorQuestion.trim() || advisorAsking}>{advisorAsking ? '小航在想…' : '问小航'}</button></div>
+              </form>
+              {advisorError && <p className="advisor-error" role="alert">{advisorError}</p>}
+              {advisorAnswer ? <div className="advisor-answer" aria-live="polite">
+                <div className="advisor-answer-head"><b>小航说</b><span>{advisorAnswer.mode === 'model' ? 'AI 回答' : '手册速查'}</span></div>
+                <p>{advisorAnswer.answer}</p>
+                {advisorAnswer.references.length > 0 && <div className="advisor-refs">{advisorAnswer.references.map(ref => <span key={ref.id}>{ref.title}</span>)}</div>}
+                <small>{advisorAnswer.notice}</small>
+              </div> : !advisorAsking && <div className="advisor-empty"><b>可以从这里开始</b><p>问流程、问校规。小航会先给你一个方向；重要的事，还是以学院通知和辅导员答复为准。</p></div>}
+            </div>
+          ) : (
+            <div className="assistant-body advisor-fill" id="advisor-panel-fill" role="tabpanel" aria-labelledby="advisor-tab-fill">
               <div className="assistant-disclaimer">助理只会先给出方案，要你点“确认”才会写入。直接填上面的表就不用这一步。</div>
               <div className="request-card">
                 <div className="card-head"><label htmlFor="request" className="field-label"><span className="field-icon"><Icon name="arrow" size={16} /></span>告诉助理要办什么</label><span className="char-count">{message.length} / 500</span></div>
@@ -455,12 +528,14 @@ function App() {
                 </section>
               </div>
             </div>
-          </details>
+          )}
         </aside>
       </div>
 
-      <footer className="site-footer"><span>CampusOps · 非官方学生作品 · 合成数据演示 · 不连接真实校园系统</span><details className="about-demo"><summary>关于这个演示<Icon name="chevron" size={14} /></summary><div className="about-demo-body"><p>独立学生作品，使用合成数据，不代表真实校园服务。预约、跑腿和接单都可以直接点表单完成，助理只是可选的代填方式。</p><p>当前页面由测试覆盖；说明与已知限制见 <code>docs/STATUS.md</code>。</p></div></details></footer>
+      <footer className="site-footer"><span>CampusOps · 非官方学生作品 · 合成数据演示 · 不连接真实校园系统</span><details className="about-demo"><summary>关于这个演示<Icon name="chevron" size={14} /></summary><div className="about-demo-body"><p>独立学生作品，使用合成数据，不代表真实校园服务。预约、跑腿和接单都可以直接点表单完成；右侧的小航 AI 辅导员可以帮你查流程或起草。</p><p>当前页面由测试覆盖；说明与已知限制见 <code>docs/STATUS.md</code>。</p></div></details></footer>
     </main>
+    {advisorOpen && <button type="button" className="advisor-scrim" aria-label="收起小航 AI 辅导员" onClick={() => setAdvisorOpen(false)} />}
+    <button type="button" className="advisor-fab" aria-controls="advisor" aria-expanded={advisorOpen} onClick={() => { setAdvisorTab('ask'); setAdvisorOpen(true); }}><span className="advisor-fab-dot" />小航 · AI 辅导员</button>
   </div>;
 }
 

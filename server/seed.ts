@@ -71,6 +71,12 @@ const SEED_ERRANDS = [
     rewardCents: 450,
     hour: '18:30',
     note: '取件码发你，不超重。',
+    category: '快递包裹',
+    size: '普通',
+    handoff: '放指定位置',
+    fragile: false,
+    phone: '13800000001',
+    pickupCode: '取件码 5-2-1',
   },
   {
     pickup: '一食堂东门',
@@ -79,6 +85,12 @@ const SEED_ERRANDS = [
     rewardCents: 600,
     hour: '12:10',
     note: '不要香菜，谢谢。',
+    category: '餐食饮品',
+    size: '普通',
+    handoff: '当面交付',
+    fragile: false,
+    phone: '13800000002',
+    pickupCode: '取餐号 041',
   },
   {
     pickup: '图书馆 B1 自助打印区',
@@ -87,6 +99,12 @@ const SEED_ERRANDS = [
     rewardCents: 800,
     hour: '15:00',
     note: '6 页一份，黑白即可，打印费另付。',
+    category: '文件资料',
+    size: '较大',
+    handoff: '当面交付',
+    fragile: true,
+    phone: '13800000003',
+    pickupCode: '',
   },
   {
     pickup: '校医院门口',
@@ -95,6 +113,12 @@ const SEED_ERRANDS = [
     rewardCents: 500,
     hour: '19:00',
     note: '药名已发，不用上楼。',
+    category: '药品',
+    size: '小巧',
+    handoff: '当面交付',
+    fragile: false,
+    phone: '13800000001',
+    pickupCode: '取药号 A017',
   },
 ] as const;
 
@@ -286,10 +310,18 @@ function ensureSeedErrands(db: Db, today: string, createdAt: string): number {
   for (let i = 0; i < SEED_ERRANDS.length; i++) {
     const e = SEED_ERRANDS[i]!;
     const code = `ERR-SEED-${day}-${String(i + 1).padStart(2, '0')}`;
-    if (db.get('SELECT id FROM errands WHERE code = ?', code)) continue;
+    const existing = db.get<{ id: number }>('SELECT id FROM errands WHERE code = ?', code);
+    if (existing) {
+      // 旧库的种子行没有“联系方式 / 物品细节”，启动时补齐；只改 seed 编号行。
+      db.run(
+        `UPDATE errands SET contact_phone = ?, pickup_code = ?, item_category = ?, item_size = ?, handoff = ?, fragile = ? WHERE id = ?`,
+        e.phone, e.pickupCode, e.category, e.size, e.handoff, e.fragile ? 1 : 0, existing.id,
+      );
+      continue;
+    }
     db.run(
-      `INSERT INTO errands (code, user_id, pickup, dropoff, item, reward_cents, deadline, note, status, run_seq, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?)`,
+      `INSERT INTO errands (code, user_id, pickup, dropoff, item, reward_cents, deadline, note, contact_phone, pickup_code, item_category, item_size, handoff, fragile, status, run_seq, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?)`,
       code,
       SEED_USERS[i % SEED_USERS.length]!.id,
       e.pickup,
@@ -298,6 +330,12 @@ function ensureSeedErrands(db: Db, today: string, createdAt: string): number {
       e.rewardCents,
       `${deadlineDate}T${e.hour}`,
       e.note,
+      e.phone,
+      e.pickupCode,
+      e.category,
+      e.size,
+      e.handoff,
+      e.fragile ? 1 : 0,
       createdAt,
     );
     inserted++;

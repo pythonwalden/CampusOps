@@ -16,7 +16,10 @@ export class OpenAICompatibleProvider implements LlmProvider {
     for (let attempt=0;attempt<2;attempt++) {
       const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),this.timeoutMs);
       try {
-        const response=await this.fetcher(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${this.apiKey}`},body:JSON.stringify({model:this.model,messages:req.messages,tools:req.tools,tool_choice:'auto'}),signal:controller.signal});
+        const body: Record<string, unknown> = { model: this.model, messages: req.messages };
+        // 纯问答（例如“小航”）不传工具；部分网关不接受空的 tools: []。
+        if (req.tools.length > 0) { body.tools = req.tools; body.tool_choice = 'auto'; }
+        const response=await this.fetcher(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${this.apiKey}`},body:JSON.stringify(body),signal:controller.signal});
         if(response.status===401||response.status===403) throw new LlmError('auth','模型服务认证失败',false,response.status);
         if(response.status===404) throw new LlmError('not_found','模型端点或模型不存在',false,404);
         if(response.status===429) throw new LlmError('rate_limited','模型服务限流，请稍后重试',true,429);

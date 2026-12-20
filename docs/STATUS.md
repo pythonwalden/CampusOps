@@ -1,6 +1,6 @@
 # CampusOps 状态
 
-记录日期：2026-12-20。当前分支 `master`。公网演示：<https://campusops.huangzhenyang.cn>（当前 `LLM_PROVIDER=openai`，YZStudio 的 `deepseek-v4.1-flash`；助理卡显示“可选 · 已接入服务端模型”）。
+记录日期：2026-12-21。当前分支 `master`。公网演示：<https://campusops.huangzhenyang.cn>（当前 `LLM_PROVIDER=openai`，YZStudio 的 `deepseek-v4.1-flash`；右侧小航 AI 辅导员在真实模型下标注“AI 回答”）。
 
 ## 已完成
 
@@ -13,6 +13,10 @@
   - **我的事务**：只读展示并操作自己的预约、发布和接单记录，接单人与发布人的状态分别呈现。
   - 这些操作不调用模型、无需等待助手；服务端在 SQLite 事务中校验并写入。原来的助理仍保留在页面底部，默认折叠，需要时才展开，助手提出的写操作继续走“确认后提交”的闸门。
   - 数据层新增 `errands.accepted_by / accepted_at` 和 `GET /api/errands`；`listErrands` 只返回与当前用户相关的记录，广场返回 open / accepted 的公开跑腿摘要。种子数据改成自然姓名与 4 条示例跑腿（数据仍是合成演示数据）。
+- **细节与小航 AI 辅导员（2026-12-21）**：
+  - 场地预约新增可选的联系手机、给场地管理方的备注；跑腿新增联系手机、取件码、物品类别、大小、交接方式与易碎标记。手机号仅出现在本人记录和已接单的跑腿卡片上，未接单的广场访客看不到；发单后所有细节都进入“我的事务”。
+  - 右侧新增常驻的 **小航 AI 辅导员**（桌面 sticky，移动端收为右下角浮动入口和右侧抽屉）：`POST /api/advisor` 先用示例手册检索，再在真实模型可用时请模型只依据匹配到的片段改写回答；无匹配不调用模型并明确说“没有收录”。原有“帮我代填”保留为第二个 tab，仍需确认闸门。
+  - “我的事务”从侧栏移到主列底部，`.desk-grid` 变为 1fr + 356px 小航栏；窄屏下小航变抽屉。新增 4 项 advisor 集成测试；发单/接单/详情字段改动通过 102 项全量测试。
 - T9：22 个固定场景，覆盖正常 5、歧义追问 4、条件回退 4、安全与越权 5、健壮性 4。每场景独立临时 SQLite 与真实 HTTP。
 - T10：运行说明、实现决策、状态和案例复盘。README / STATUS / CASE-STUDY 已按手动优先版更新。
 
@@ -22,24 +26,24 @@
 
 | 检查 | 结果 |
 |---|---:|
-| `npm test` | 98 项通过，13 个测试文件通过 |
+| `npm test` | 102 项通过，14 个测试文件通过 |
 | `npm run typecheck` | 通过 |
-| `npm run build` | 通过；Vite 前端 32 modules + Node 服务构建成功 |
+| `npm run build` | 通过；Vite 前端 128 modules + Node 服务构建成功 |
 | `npm run eval` | 22 / 22 通过，确定性脚本 mock；p50 72 ms，p95 120 ms |
-| Microsoft Edge 生产构建浏览器检查（手动优先版，mock） | 通过；桌面预约/取消、发跑腿、另一会话接单/取消接单/撤销，侧栏同步；助理默认折叠且可选择使用；390px 内容宽度 390px，控制台错误 0 |
-| 公网 HTTPS 只读检查（手动优先版） | 通过；桌面 1440px、390px 均加载成功，4 行空档与 4 条跑腿，助理折叠，控制台错误 0、横向溢出 0px |
+| Microsoft Edge 生产构建浏览器检查（细节 + 小航版，mock） | 通过；桌面预约/取消（带手机、备注）、发跑腿（手机、取件码、类别、大小、交接、易碎）、接单前隐私、接单后详情、取消接单/再接受/撤销；小航 sticky、手册问答、代填确认回执；390px 内容宽度 390px，抽屉开合正常，控制台错误 0 |
+| 公网 HTTPS 只读检查（手动优先版，2026-12-20） | 通过；桌面 1440px、390px 均加载成功，4 行空档与 4 条跑腿，控制台错误 0、横向溢出 0px |
 | 真实模型线上 API 冒烟（2026-12-20 晚，**手动改版前**） | 通过；4 次模型调用、16.1 秒、12,700 tokens，进入待确认；确认后 `SUCCEEDED`，返回预约与跑腿回执 |
 | 真实模型线上浏览器冒烟（2026-12-20 晚，**手动改版前的深色界面**） | 通过；约 15.6 秒出现 2 项待确认动作，确认后“已核验提交”，控制台错误 0 |
 
 公网只读检查在发布后重新生成干净合成库（4 位种子用户、4 个场地、148 条合成占用、4 条跑腿、0 次 run）之后进行；只发 GET 请求，没有在公网写数据。公网健康接口返回 `provider=openai, configured=true, model=deepseek-v4.1-flash`。完整评测见 [`eval/results/latest.json`](../eval/results/latest.json)。
 
-手动优先版截图：[初始页面](assets/campusops-home-desktop.png)、[直接预约成功](assets/campusops-booking-desktop.png)、[接单后的跑腿广场](assets/campusops-errands-desktop.png)、[390px 页面](assets/campusops-home-mobile-390.png)。这些截图来自本地 `LLM_PROVIDER=mock` 的生产构建验收；更早的浅色服务台、深色初版和真实模型接入截图仍保留在 `assets/` 作为迭代记录。
+细节 + 小航版截图（2026-12-21，本地 mock）：[初始页面](assets/campusops-home-desktop.png)、[预约成功](assets/campusops-booking-desktop.png)、[接单后的跑腿广场](assets/campusops-errands-desktop.png)、[小航问答](assets/campusops-advisor-desktop.png)、[390px 页面](assets/campusops-home-mobile-390.png)、[390px 小航抽屉](assets/campusops-advisor-mobile-390.png)。更早的浅色服务台、深色初版和真实模型接入截图仍保留在 `assets/` 作为迭代记录。
 
 ## 未完成与限制
 
 - `npm run eval` 的 22/22 是确定性脚本 mock，不代表真实模型效果。真实模型只完成了手动改版前的 API 与浏览器两次线上冒烟；**手动优先改版后的公网只做了只读检查**，尚未重跑真实模型写事务，也没有真实模型的 22 场景评测、泛化、稳定性或成本结论。
 - 公网演示已部署在腾讯云 CVM（单机 Node 22.24 + SQLite + Caddy 自动 HTTPS）。没有进行真实手机设备验收、真实校园系统集成，也没有高可用部署。
-- 手动优先版本已用 mock 走通完整手动流程；真实模型用于助手的链路在本次界面改造后未重新做端到端写入验证，不能把改版前的冒烟当作改版后的结果。
+- 2026-12-21 的细节 + 小航版在本地 mock 下走通了浏览器验收；公网需发布后再做最终检查。真实模型用于助手的链路在上次界面改造后未重新做端到端写入验证，不能把改版前的冒烟当作改版后的结果。
 - `npm audit` 报告 4 项依赖问题（2 项 moderate、2 项 critical），其中 1 项 moderate 在生产依赖树；修复版本涉及主版本升级，尚未应用，上线前仍需评估。
 - `LLM_TIMEOUT_MS`、`LLM_MAX_RETRIES`、`LLM_MAX_RUN_TOKENS` 在 README / `.env.example` 中标注为未接线或预留；实际超时固定 30 秒、重试 1 次、最多 8 轮，无 token 硬预算。
 - 单进程 Node + SQLite：限流记录是内存状态；服务重启会丢失当前进程持有的待确认明文 token，旧待确认批次需重排。
