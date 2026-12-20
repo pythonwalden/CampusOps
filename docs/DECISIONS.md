@@ -9,6 +9,15 @@
 - The local rule mock is explicitly reported as `llm_mode: mock`; it handles only a narrow seeded demo path and is not evidence of real-model quality.
 - Live traces are always scoped by the anonymous session cookie. No live-run listing endpoint is provided.
 
+## Frontend, evaluation, and closeout (T8–T10)
+
+- The browser uses same-origin JSON requests against the existing run endpoints. It never prints the confirmation token; only the confirm request body carries it, and trace JSON remains independently expandable.
+- The desktop dispatch order and trace sit side by side; at 390 CSS pixels the workspace becomes one column. The success color is only used when a server receipt is present.
+- The shipped `LLM_PROVIDER=mock` path remains a narrow local demonstration. The evaluation uses `ScriptedMockProvider` with scenario-specific tool replies and the same outcome assertions; its 22 passing cases are not evidence of real-model quality.
+- Each evaluation scenario gets its own temporary SQLite file and actual ephemeral HTTP listener. The committed result snapshot includes run traces, response codes, timings, and assertion outcomes, while leaving cookies and confirmation tokens out.
+- The Vite development proxy targets the Node server's default port 3000. `DATABASE_PATH` is the SQLite environment variable; `COOKIE_SECURE=1` adds the `Secure` attribute for HTTPS deployments.
+- Production static assets and `/api` are served from the same Node process. No public deployment or hosting configuration is included.
+
 ## Remaining scope
 
-This pass covers T3–T7 only. Frontend work (T8), evaluation fixtures/runner (T9), broader README/status/case-study work (T10), and public deployment remain outside this implementation slice.
+Real-model evaluation, physical mobile-device verification, public deployment, P1 route lookup, interactive filtering of eval results, and ablation testing remain unfinished. The local fallback's rate limit is process-local, and an unconfirmed in-memory token is lost on server restart.

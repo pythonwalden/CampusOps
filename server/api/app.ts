@@ -15,7 +15,7 @@ import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
 import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
 
 const COOKIE = 'campusops_session';
-export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string }
+export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string; secureCookies?: boolean }
 type Variables = { userId: string; sessionId: string; sessionCreated: boolean; sessionToken: string };
 export type CampusApp = Hono<{ Variables: Variables }>;
 
@@ -30,11 +30,11 @@ function newSession(db: Db, now: Date) {
   db.tx(() => { db.run("INSERT INTO users(id,display_name,kind,created_at) VALUES(?,?,'session',?)", userId, display, at); db.run('INSERT INTO sessions(id,token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?,?)', sessionId, sha256(token), userId, at, at); });
   return { token, userId, sessionId };
 }
-function setSessionCookie(c: Context, token: string) { c.header('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`); }
+function setSessionCookie(c: Context, token: string, secure = false) { c.header('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`); }
 function error(c: Context, status: number, code: string, message: string) { return c.json({ error: { code, message } }, status as 400); }
 
 export function createApp(options: AppOptions): CampusApp {
-  const { db } = options, clock = options.now ?? (() => new Date());
+  const { db } = options, clock = options.now ?? (() => new Date()), secureCookies = options.secureCookies ?? process.env.COOKIE_SECURE === '1';
   const provider=options.provider ?? (process.env.LLM_PROVIDER==='mock' ? new RuleMockProvider(clock) : new OpenAICompatibleProvider());
   const confirmationTokens=new Map<string,string>();
   const rateHistory=new Map<string,number[]>();
@@ -47,7 +47,7 @@ export function createApp(options: AppOptions): CampusApp {
       db.run('UPDATE sessions SET last_seen_at=? WHERE id=?', nowIso(now), session.id);
     } else {
       const created = newSession(db, now); c.set('userId', created.userId); c.set('sessionId', created.sessionId); c.set('sessionCreated', true); c.set('sessionToken', created.token);
-      c.header('Set-Cookie', `${COOKIE}=${encodeURIComponent(created.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`);
+      setSessionCookie(c, created.token, secureCookies);
     }
     await next();
   });
@@ -63,7 +63,7 @@ export function createApp(options: AppOptions): CampusApp {
   });
   app.post('/api/session/reset', (c) => {
     db.run('UPDATE sessions SET revoked_at=? WHERE id=?',clock().toISOString(),c.get('sessionId'));
-    const created = newSession(db,clock()); c.set('userId',created.userId); c.set('sessionId',created.sessionId); c.set('sessionToken',created.token); c.set('sessionCreated',true); setSessionCookie(c,created.token);
+    const created = newSession(db,clock()); c.set('userId',created.userId); c.set('sessionId',created.sessionId); c.set('sessionToken',created.token); c.set('sessionCreated',true); setSessionCookie(c,created.token,secureCookies);
     const user = db.get<{ id:string; display_name:string }>('SELECT id,display_name FROM users WHERE id=?',created.userId)!; return c.json({user,created:true});
   });
   app.get('/api/my/reservations',(c) => c.json({reservations:listReservations({db,userId:c.get('userId'),now:clock()})}));

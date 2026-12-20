@@ -22,6 +22,11 @@ it('creates anonymous identity with an HttpOnly cookie and stores only a token h
   const stored=db.get<{token_hash:string}>('SELECT token_hash FROM sessions WHERE user_id=?',view.user.id)!;
   expect(stored.token_hash).not.toBe(token); expect(stored.token_hash).toMatch(/^[a-f0-9]{64}$/);
 });
+it('adds the Secure cookie attribute when explicitly configured for HTTPS', async () => {
+  const app=createApp({db,now,secureCookies:true});const response=await app.request('/api/session');
+  expect(response.headers.get('set-cookie')).toContain('Secure');
+  expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+});
 it('isolates records by cookie and reset revokes the old identity', async () => {
   const app=createApp({db,now}); const a=await app.request('/api/session'); const ca=cookie(a); const av=await a.json() as {user:{id:string}};
   reserveRoom({db,userId:av.user.id,now:now()}, {room_id:'r-b1-204',date:'2026-12-21',start:'16:00',end:'17:00',party_size:2,purpose:'讨论'});

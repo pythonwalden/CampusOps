@@ -13,6 +13,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto(base, { waitUntil: 'networkidle' });
+  await page.getByText('规则模拟 · 本地演示', { exact: true }).waitFor({ timeout: 10000 });
   await page.locator('#request').fill(request);
   await page.getByRole('button', { name: /开始编排/ }).click();
   await page.getByText('待确认方案').waitFor({ timeout: 10000 });
@@ -59,6 +60,8 @@ try {
   if (beforeReset.includes('ERR-')) throw new Error('Cancelled pending plan was written to personal records');
   await followupPage.getByRole('button', { name: /重置会话/ }).click();
   await followupPage.waitForFunction(() => document.querySelectorAll('.section-divider span')[1]?.textContent === '等待调度输入');
+  await followupPage.getByRole('button', { name: /评测与设计/ }).click();
+  await followupPage.getByText('DESIGN NOTES / 设计记录', { exact: true }).waitFor({ timeout: 5000 });
 
   const verify = await page.evaluate(() => ({ tokenRendered: /confirmation_token|[a-f0-9]{64}/i.test(document.body.innerText), status: document.querySelector('.status')?.textContent }));
   if (verify.tokenRendered || verify.status !== '已核验提交') throw new Error('Token visibility or committed status check failed');
