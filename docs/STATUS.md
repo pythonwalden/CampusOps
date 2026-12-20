@@ -1,6 +1,6 @@
 # CampusOps 状态
 
-记录日期：2026-12-20。当前分支 `master`。本记录对应本地实现，不表示已经部署或对外开放。
+记录日期：2026-12-20。当前分支 `master`。公网演示已于当天上线：<https://campusops.huangzhenyang.cn>（当前 `LLM_PROVIDER=mock`，规则模拟）。
 
 ## 已完成
 
@@ -20,15 +20,16 @@
 | `npm run build` | 通过 |
 | `npm run eval` | 22 / 22 通过，脚本化 mock |
 | Microsoft Edge 生产构建浏览器检查 | 桌面与 390px 流程通过，控制台错误 0，横向溢出 0px |
+| 公网 HTTPS 浏览器检查 | 桌面与 390px 流程通过，控制台错误 0，横向溢出 0px |
 
 评测详情和每条原始 trace 见 [`eval/results/latest.json`](../eval/results/latest.json)。浏览器截图：[`桌面待确认`](assets/campusops-desktop-confirmation.png)、[`桌面回执`](assets/campusops-desktop-receipt.png)、[`390px 回执`](assets/campusops-mobile-390-receipt.png)。
 
 ## 未完成与限制
 
 - 未调用真实 LLM，未验证真实模型的工具调用质量、约束遵循率、耗时或成本。22/22 仅表示预先脚本化的模拟交互满足各自断言。
-- 未部署公网、未接入学校系统，也未进行真实手机设备或校园网络验收。
+- 公网演示已部署（腾讯云 CVM、systemd、Caddy 自动 HTTPS、Node 22.24 + SQLite，单机）；未接入学校系统，未进行真实手机设备或校园网络验收，也不是高可用部署。
 - “评测与设计”入口展示静态说明和文档位置；场景筛选表格是 P1 范围，本轮未做。
 - 真实模型配置默认不会降级到 mock。若未配置上游，Agent 会如实返回失败。
 - 本地实现是单进程 Node + SQLite。限流记录是内存状态；服务重启会丢失当前进程持有的待确认明文 token，旧待确认批次需重排。
-- 2026-12-20 的 `npm audit` 报告 4 项依赖问题（2 项 moderate、2 项 critical），其中 1 项 moderate 在生产依赖树；建议修复要求主版本升级，尚未评估或应用。
+- 2026-12-20 的 `npm audit` 报告 4 项依赖问题（2 项 moderate、2 项 critical），其中 1 项 moderate 在生产依赖树；建议修复要求主版本升级，尚未应用。
 - 所有校园地点、预约和跑腿内容均为合成数据。项目是个人独立作品，非学校官方系统。

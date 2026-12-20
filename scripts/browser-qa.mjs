@@ -21,6 +21,7 @@ try {
   await page.screenshot({ path: 'docs/assets/campusops-desktop-confirmation.png', fullPage: true });
   await page.getByRole('button', { name: /核对无误，确认执行/ }).click();
   await page.getByText('已提交到事务').waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('.record-columns')?.innerText.includes('RSV-'), null, { timeout: 5000 });
   const receipt = await page.locator('.receipt').innerText();
   const records = await page.locator('.record-columns').innerText();
   if (!receipt.includes('研讨间') || !receipt.includes('图书馆') || !records.includes('RSV-') || !records.includes('ERR-')) throw new Error('Receipt or DB-backed personal records are incomplete');
@@ -36,6 +37,7 @@ try {
   await mobilePage.getByText('待确认方案').waitFor({ timeout: 10000 });
   await mobilePage.getByRole('button', { name: /核对无误，确认执行/ }).click();
   await mobilePage.getByText('已提交到事务').waitFor({ timeout: 10000 });
+  await mobilePage.waitForFunction(() => document.querySelector('.record-columns')?.innerText.includes('RSV-'), null, { timeout: 5000 });
   const width = await mobilePage.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }));
   if (width.viewport !== 390 || width.content !== 390) throw new Error(`Mobile overflow: ${JSON.stringify(width)}`);
   await mobilePage.screenshot({ path: 'docs/assets/campusops-mobile-390-receipt.png', fullPage: true });
