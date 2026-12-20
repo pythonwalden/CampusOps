@@ -1,10 +1,12 @@
 # CampusOps
 
-CampusOps 是一个校园服务 Agent 调度台原型：用户用中文描述场地预约或跑腿需求，系统先查询、编排并等待用户确认，再由服务端在 SQLite 事务中提交。它是**个人独立作品、合成演示数据、非学校官方系统**，不连接真实校园服务、支付或身份系统。
+CampusOps 是一个带可视化场地空档的校园服务台与 Agent 原型：先看场地和时段，或用中文描述场地预约、跑腿需求；系统查询可用资源、生成待确认方案，用户确认后由服务端在 SQLite 事务中提交。它是**个人独立作品、合成演示数据、非学校官方系统**，不连接真实校园服务、支付或身份系统。
 
 **在线演示：** <https://campusops.huangzhenyang.cn>
 
 当前公网实例运行 `LLM_PROVIDER=openai`（OpenAI 兼容上游 YZStudio，模型 `deepseek-v4.1-flash`，页面会显示“真实模型 · 服务端调用”）。部署日期为 2026-12-20：腾讯云 CVM（Ubuntu 24.04、2C2G）、Node.js 22.24、systemd 托管、Caddy 2.6.2 自动 HTTPS（Let's Encrypt）与本地 SQLite。域名只新增 `campusops.huangzhenyang.cn` 子域，原主域保持不变。真实模型依赖上游的可用性与额度，失败时系统会如实返回失败，不会静默切回 mock。
+
+界面采用浅色校园服务台：第一屏是需求输入与场地空档看板（4 个合成场地、含今天在内的 7 天、08:00–22:00、30 分钟粒度；连续同状态时段合并显示，今天已过的时段标为“已过去”）。点可约时段只会把场地与时间回填到输入框，不会直接预约；输入、待确认方案与数据库回执在主列，我的预约/跑腿记录在侧栏，执行 trace 默认折叠。空档来自只读接口 `GET /api/availability?date=YYYY-MM-DD`；“占用”是合成预约，不代表任何真实校务。
 
 ## 本地运行
 
@@ -50,25 +52,27 @@ Node 启动脚本不会自动加载 `.env`；请在启动服务的 shell 或进�
 
 本地验证日期：2026-12-20。
 
-- `npm test`：**86 项通过，10 个测试文件通过**。
+- `npm test`：**94 项通过，12 个测试文件通过**。
 - `npm run typecheck`：通过。
 - `npm run build`：通过，包含 Vite 前端与 Node 生产服务。
 - `npm run eval`：**22 / 22 通过**，每个场景独立临时 SQLite 数据库与真实 HTTP 端口；全部是确定性脚本 mock，不是真实模型评测。完整结果含逐条 trace、HTTP 状态、耗时和断言，保存在 [`eval/results/latest.json`](eval/results/latest.json)。
-- 生产构建浏览器检查：使用 Microsoft Edge 与 `LLM_PROVIDER=mock`，桌面及 390px 视口均完成预约 + 跑腿确认；同 run 追问、取消和会话重置通过；控制台错误 0、390px 横向溢出 0px。可用 `node scripts/browser-qa.mjs` 重跑（需先启动生产服务，并安装可用的 Edge）。
-- 公网 HTTPS 验收（切换到真实模型之前的 mock 阶段）：对 `https://campusops.huangzhenyang.cn` 用同一脚本重跑，上述流程全部通过。QA 会写入演示数据库，重跑前请用干净数据库（重置数据目录中的 `campusops.sqlite`）。
+- 生产构建浏览器检查（浅色服务台版）：使用 Microsoft Edge 与 `LLM_PROVIDER=mock` 和全新数据库，桌面从场地空档点选时段、完成预约 + 跑腿确认后看板立即变为占用；390px 视口也完成确认流程，同 run 追问、取消和会话重置通过；控制台错误 0、390px 横向溢出 0px。可用 `node scripts/browser-qa.mjs` 重跑（需先启动生产服务，并安装可用的 Edge）。
+- 公网 HTTPS 验收（2026-12-20 晚，浅色服务台版部署后）：用 Microsoft Edge 打开发布地址 `https://campusops.huangzhenyang.cn`，桌面 1440px 与 390px 均加载成功；页面显示“真实模型 · 服务端调用”，四行场地空档和日期切换正常，页面无横向溢出，控制台错误 0。该次是只读检查，没有在公网重跑写事务。更早的深色初版在 mock 阶段用同一脚本完整走通过包括确认、取消、会话重置的流程；QA 会写入演示数据库，重跑前请用干净数据库（重置数据目录中的 `campusops.sqlite`）。
 - 真实模型线上冒烟（2026-12-20 晚）：对公网 API 发送“预约 + 跑腿”双事务请求，`deepseek-v4.1-flash` 调用 4 次，16.1 秒后进入 `AWAITING_CONFIRMATION`，确认后 `SUCCEEDED`，返回数据库回执；随后在 Microsoft Edge 对公网页面走了一遍相同流程，15.6 秒出现两项待确认动作，确认后显示“已核验提交”，控制台错误 0。两次冒烟只证明该次真实链路可用，不等于对模型稳定性、泛化或成本的全面评测。
 
 实际浏览器截图：
 
-- [桌面待确认方案](docs/assets/campusops-desktop-confirmation.png)
-- [桌面数据库回执](docs/assets/campusops-desktop-receipt.png)
-- [390px 手机宽度回执](docs/assets/campusops-mobile-390-receipt.png)
-- [真实模型 · 桌面待确认方案](docs/assets/campusops-real-desktop-confirmation.png)
-- [真实模型 · 桌面数据库回执](docs/assets/campusops-real-desktop-receipt.png)
+- [浅色服务台 · 初始页面与场地空档](docs/assets/campusops-desk-desktop.png)
+- [浅色服务台 · 待确认方案](docs/assets/campusops-desk-desktop-confirmation.png)
+- [浅色服务台 · 数据库回执](docs/assets/campusops-desk-desktop-receipt.png)
+- [浅色服务台 · 390px 手机宽度回执](docs/assets/campusops-desk-mobile-390.png)
+
+以上截图由 `LLM_PROVIDER=mock` 的本地验收生成，所以页面显示“规则模拟 · 本地演示”；线上实例显示“真实模型 · 服务端调用”。真实模型接入时的行为截图是深色初版界面，保留在 `docs/assets/campusops-real-*.png` 作为当时的验证记录。
 
 ## 设计与边界
 
 - 写操作先进入待确认方案。用户确认后，服务端在单个 SQLite 事务中重新校验并提交；冲突会回滚整批。
+- `GET /api/availability?date=YYYY-MM-DD` 是公开、只读、无会话的接口：4 个合成场地、含今天在内的 7 天、08:00–22:00、30 分钟粒度；连续同状态时段合并，今天已过时段标 `past`。它不读取真实校务占用，也不写库。
 - 预约、跑腿列表和最终回执从数据库记录产生。模型说明只作为方案文案展示。
 - trace 仅对当前匿名会话可读。会话重置会建立新演示身份；已有数据库记录仍归属旧会话。
 - 规则 mock 只服务于本地演示与自动化场景，不适合作为自然语言能力、质量或可靠性的证据。
