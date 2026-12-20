@@ -5,6 +5,7 @@ import { openDb, type Db } from '../../server/db';
 import { ensureSeed } from '../../server/seed';
 import { reserveRoom } from '../../server/domain/reservations';
 import { tempDir, removeDir } from '../helpers';
+import { serve } from '@hono/node-server';
 
 let db: Db, dir: string;
 const now = () => new Date('2026-12-20T04:00:00Z');
@@ -34,4 +35,14 @@ it('isolates records by cookie and reset revokes the old identity', async () => 
 it('returns health and a unified 404 envelope', async () => {
   const app=createApp({db,now}); expect((await app.request('/api/health')).status).toBe(200);
   const r=await app.request('/api/missing'); expect(r.status).toBe(404); expect(await r.json()).toEqual({error:{code:'not_found',message:'资源不存在'}});
+});
+it('serves the session API over a real ephemeral HTTP port',async()=>{
+  const app=createApp({db,now});let boundPort=0;let server:ReturnType<typeof serve>|undefined;
+  const ready=new Promise<number>(resolve=>{server=serve({fetch:app.fetch,port:0,hostname:'127.0.0.1'},info=>resolve(info.port));});
+  try {
+    boundPort=await ready;
+    const response=await fetch(`http://127.0.0.1:${boundPort}/api/session`);
+    expect(response.status).toBe(200);expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+    expect((await response.json() as {created:boolean}).created).toBe(true);
+  } finally { if(server)await new Promise<void>(resolve=>server!.close(()=>resolve())); }
 });

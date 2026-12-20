@@ -21,6 +21,10 @@ describe('OpenAI compatible provider', () => {
     let calls=0; const p=new OpenAICompatibleProvider({baseUrl:'http://x',apiKey:'s',model:'m',fetcher:async()=>{calls++;throw new Error('private');}});
     await expect(p.chat({messages:[],tools:[]})).rejects.toMatchObject({kind:'network'}); expect(calls).toBe(2);
   });
+  it('aborts a slow request and reports timeout without exposing fetch details',async()=>{
+    let calls=0;const p=new OpenAICompatibleProvider({baseUrl:'http://x',apiKey:'s',model:'m',timeoutMs:2,fetcher:async(_url,init)=>{calls++;return await new Promise<Response>((_resolve,reject)=>init?.signal?.addEventListener('abort',()=>reject(new Error('request secret'))));}});
+    await expect(p.chat({messages:[],tools:[]})).rejects.toMatchObject({kind:'timeout'});expect(calls).toBe(2);
+  });
   it('rejects malformed success responses',async()=>{
     const p=new OpenAICompatibleProvider({baseUrl:'http://x',apiKey:'s',model:'m',fetcher:async()=>Response.json({choices:[]})});
     await expect(p.chat({messages:[],tools:[]})).rejects.toMatchObject({kind:'protocol'});

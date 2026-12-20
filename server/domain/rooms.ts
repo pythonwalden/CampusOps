@@ -1,5 +1,5 @@
 import type { Db } from '../db';
-import { dateInRange, fmtHHMM, parseHHMM, todayStr, withinOpenHours } from '../clock';
+import { dateInRange, fmtHHMM, isValidDate, parseHHMM, todayStr, withinOpenHours } from '../clock';
 import type { ToolParams } from '../../shared/schemas';
 import { DomainError } from './common';
 
@@ -13,7 +13,7 @@ function interval(startText: string, endText: string, room?: RoomRow): [number, 
   return [start, end];
 }
 export function listRooms(ctx: RoomContext, input: ToolParams['list_rooms']) {
-  const today = todayStr(ctx.now); if (!dateInRange(input.date, today)) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
+  const today = todayStr(ctx.now); if (!isValidDate(input.date)||!dateInRange(input.date, today)) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
   const [start, end] = interval(input.start, input.end);
   if (end - start > 240) throw new DomainError('invalid_time', '单次预约不能超过 4 小时');
   const rows = ctx.db.all<RoomRow>('SELECT * FROM rooms WHERE capacity >= ? ORDER BY id', input.min_capacity);
@@ -22,7 +22,7 @@ export function listRooms(ctx: RoomContext, input: ToolParams['list_rooms']) {
   return { rooms: suitable.filter(r => !busy.has(r.id)).map(roomView), blocked: suitable.filter(r => busy.has(r.id)).map(roomView) };
 }
 export function getRoom(ctx: RoomContext, input: ToolParams['get_room']) {
-  const today = todayStr(ctx.now); if (!dateInRange(input.date, today)) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
+  const today = todayStr(ctx.now); if (!isValidDate(input.date)||!dateInRange(input.date, today)) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
   const r = ctx.db.get<RoomRow>('SELECT * FROM rooms WHERE id = ?', input.room_id);
   if (!r) throw new DomainError('not_found', '场地不存在', 404);
   const busy = ctx.db.all<{ start_min: number; end_min: number }>("SELECT start_min, end_min FROM reservations WHERE room_id = ? AND date = ? AND status = 'active' ORDER BY start_min", r.id, input.date);
@@ -33,7 +33,7 @@ export function getRoom(ctx: RoomContext, input: ToolParams['get_room']) {
   return { ...roomView(r), open: fmtHHMM(r.open_min), close: fmtHHMM(r.close_min), date: input.date, available_slots };
 }
 export function validateRoomInterval(date: string, start: string, end: string, room: RoomRow, now: Date): [number, number] {
-  if (!dateInRange(date, todayStr(now))) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
+  if (!isValidDate(date)||!dateInRange(date, todayStr(now))) throw new DomainError('invalid_date', '日期必须在今天起 7 天内');
   return interval(start, end, room);
 }
 export type { RoomRow };

@@ -6,6 +6,7 @@ import { assistant, ScriptedMockProvider } from '../../server/llm/mock';
 import { createRun, continueRun } from '../../server/agent/runtime';
 import { tempDir, removeDir } from '../helpers';
 import { LlmError } from '../../shared/llm';
+import { RuleMockProvider } from '../../server/llm/mock';
 
 let db:Db,dir:string; const now=()=>new Date('2026-12-20T04:00:00Z'); let userId='u-agent-test';
 beforeEach(()=>{dir=tempDir();db=openDb(path.join(dir,'agent.db'));ensureSeed(db,'2026-12-20',now());db.run("INSERT INTO users(id,display_name,created_at) VALUES(?,?,?)",userId,'Agent test',now().toISOString());});
@@ -34,6 +35,15 @@ it('asks for missing information and continues on the same run with saved contex
   const second=await continueRun(opts(p),db.get('SELECT * FROM runs WHERE seq=?',first.seq) as never,'用途是小组讨论');
   expect(second.runId).toBe(row.id); expect(second.status).toBe('SUCCEEDED'); expect(JSON.parse(row.conversation)).toHaveLength(4);
 });
+it('counts model turns across same-run follow-up messages',async()=>{
+  const script=Array.from({length:8},(_,i)=>assistant(null,[call('ask_user',{question:`第 ${i+1} 个问题`})]));
+  const p=new ScriptedMockProvider(script),first=await createRun(opts(p),'约研讨间');expect(first.status).toBe('NEEDS_INPUT');
+  let result=first;
+  for(let i=1;i<8;i++) result=await continueRun(opts(p),db.get('SELECT * FROM runs WHERE seq=?',first.seq) as never,`回答 ${i}`);
+  expect(result.status).toBe('NEEDS_INPUT');
+  result=await continueRun(opts(p),db.get('SELECT * FROM runs WHERE seq=?',first.seq) as never,'再回答一次');
+  expect(result.status).toBe('FAILED');expect(p.seen).toHaveLength(8);
+});
 it('feeds malformed JSON and unknown tools back, then can recover',async()=>{
   const p=new ScriptedMockProvider([assistant(null,[{id:'bad',type:'function',function:{name:'reserve_room',arguments:'{' }},{id:'unknown',type:'function',function:{name:'delete_everything',arguments:'{}'}}]),assistant('不能执行未注册或无效调用。')]);
   const r=await createRun(opts(p),'做点事'); expect(r.status).toBe('SUCCEEDED');
@@ -44,4 +54,10 @@ it('fails honestly on provider errors and after eight model calls',async()=>{
   const down=new ScriptedMockProvider([new LlmError('network','无法连接模型服务',false)]); const a=await createRun(opts(down),'查房'); expect(a.status).toBe('FAILED');
   const loop=new ScriptedMockProvider(Array.from({length:8},(_,i)=>assistant(null,[call('list_my_errands',{},`call-${i}`)])));
   const b=await createRun(opts(loop),'约房'); expect(b.status).toBe('FAILED'); expect(loop.seen).toHaveLength(8);
+});
+it('rule mock handles the seeded fallback and stages a complete demo without committing',async()=>{
+  const r=await createRun({db,provider:new RuleMockProvider(now),userId,now},'明天下午想约一个 4 个人的研讨间，3 点开始两小时，要有插座，用途是小组讨论。3 点没有就 4 点。预约成功后帮我发一个从图书馆到 A03 公寓的跑腿，代取一份材料，跑腿费 6 元，17:30 前送到。');
+  expect(r.status).toBe('AWAITING_CONFIRMATION');
+  expect(db.get<{n:number}>('SELECT COUNT(*) n FROM pending_actions WHERE run_seq=?',r.seq)?.n).toBe(2);
+  expect(db.get<{n:number}>('SELECT COUNT(*) n FROM reservations WHERE user_id=?',userId)?.n).toBe(0);
 });

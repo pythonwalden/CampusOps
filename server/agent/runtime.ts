@@ -23,7 +23,7 @@ function updateRun(db:Db,seq:number,patch:{status?:string;question?:string|null;
   const usage=patch.usage ?? JSON.parse(old.usage);
   db.run('UPDATE runs SET status=?,question=?,error=?,model_note=?,usage=?,turns_used=?,duration_ms=?,conversation=?,updated_at=?,finished_at=? WHERE seq=?',patch.status??old.status,patch.question===undefined?old.question:patch.question,patch.error===undefined?old.error:patch.error===null?null:safeJson(patch.error),patch.model_note===undefined?old.model_note:patch.model_note,safeJson(usage),patch.turns??old.turns_used,patch.duration??old.duration_ms,patch.conversation?safeJson(patch.conversation):old.conversation,stamp(now),finish?stamp(now):old.finished_at,seq);
 }
-function addUsage(old:string,usage:{prompt_tokens:number;completion_tokens:number;total_tokens:number},turns:number) { const v=JSON.parse(old) as {prompt_tokens:number;completion_tokens:number;total_tokens:number;model_calls:number}; return {prompt_tokens:v.prompt_tokens+usage.prompt_tokens,completion_tokens:v.completion_tokens+usage.completion_tokens,total_tokens:v.total_tokens+usage.total_tokens,model_calls:v.model_calls+1,turns}; }
+function addUsage(old:string,usage:{prompt_tokens:number;completion_tokens:number;total_tokens:number}) { const v=JSON.parse(old) as {prompt_tokens:number;completion_tokens:number;total_tokens:number;model_calls:number}; return {prompt_tokens:v.prompt_tokens+usage.prompt_tokens,completion_tokens:v.completion_tokens+usage.completion_tokens,total_tokens:v.total_tokens+usage.total_tokens,model_calls:v.model_calls+1}; }
 function toolError(e:unknown) {
   if(e instanceof DomainError) return {ok:false,error:{code:e.code,message:e.message,recoverable:e.status===409,details:{status:e.status}}};
   return {ok:false,error:{code:'tool_error',message:'工具参数或执行校验失败',recoverable:true}};
@@ -58,12 +58,12 @@ export async function continueRun(o:RuntimeOptions,run:RunRow,message:string):Pr
   return plan(o,run.seq,conversation);
 }
 async function plan(o:RuntimeOptions,seq:number,conversation:ChatMessage[]):Promise<PlanResult> {
-  const now=o.now ?? (()=>new Date()), start=Date.now(); let totalTurns=0;
+  const now=o.now ?? (()=>new Date()), start=Date.now(); let totalTurns=o.db.get<RunRow>('SELECT * FROM runs WHERE seq=?',seq)!.turns_used;
   const actions:Array<{name:ToolName;params:Record<string,unknown>}>=[];
   try {
-    for(let i=0;i<MAX_MODEL_TURNS;i++) {
+    while(totalTurns<MAX_MODEL_TURNS) {
       const result=await o.provider.chat({messages:conversation,tools:toolDefinitions()}); totalTurns++;
-      const run=o.db.get<RunRow>('SELECT * FROM runs WHERE seq=?',seq)!; const usage=addUsage(run.usage,result.usage,totalTurns);
+      const run=o.db.get<RunRow>('SELECT * FROM runs WHERE seq=?',seq)!; const usage=addUsage(run.usage,result.usage);
       conversation.push(result.message);
       step(o.db,seq,'assistant','ok',result.message.content ?? '模型请求调用工具',{content:result.message.content,tool_calls:result.message.tool_calls ?? []},now,result.duration_ms);
       if(result.message.tool_calls?.length) {

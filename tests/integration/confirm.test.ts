@@ -6,6 +6,9 @@ import { assistant, ScriptedMockProvider } from '../../server/llm/mock';
 import { createRun } from '../../server/agent/runtime';
 import { confirmRun, cancelPending, GuardError } from '../../server/guard/confirm';
 import { tempDir, removeDir } from '../helpers';
+import { Worker } from 'node:worker_threads';
+import { build } from 'esbuild';
+import { pathToFileURL } from 'node:url';
 
 let db:Db,dir:string; const now=new Date('2026-12-20T04:00:00Z'); const user='u-guard';
 beforeEach(()=>{dir=tempDir();db=openDb(path.join(dir,'guard.db'));ensureSeed(db,'2026-12-20',now);db.run("INSERT INTO users(id,display_name,created_at) VALUES(?,?,?)",user,'Guard',now.toISOString());});
@@ -52,7 +55,13 @@ it('only one session wins the last remaining reservation slot',async()=>{
   const users=Array.from({length:20},(_,i)=>`u-race-${i}`);
   for(const id of users) db.run("INSERT INTO users(id,display_name,created_at) VALUES(?,?,?)",id,id,now.toISOString());
   const staged=await Promise.all(users.map((id,i)=>stage([{name:'reserve_room',args:reserve}],id).then(r=>({...r,userId:id,token:r.confirmationToken!,index:i}))));
-  const results=staged.map(r=>confirmRun(db,r.userId,r.runId,r.token,now));
-  expect(results.filter(r=>r.status==='succeeded')).toHaveLength(1);
+  const bundlePath=path.join(dir,'guard-worker-bundle.mjs');
+  await build({stdin:{contents:"export { confirmRun } from './server/guard/confirm.ts'; export { openDb } from './server/db.ts';",resolveDir:process.cwd(),sourcefile:'confirm-worker-entry.ts',loader:'ts'},bundle:true,platform:'node',format:'esm',outfile:bundlePath});
+  const moduleUrl=pathToFileURL(bundlePath).href;
+  const results=await Promise.all(staged.map(r=>new Promise<string>((resolve,reject)=>{
+    const worker=new Worker(`const { parentPort, workerData } = require('node:worker_threads'); (async()=>{ const {openDb,confirmRun}=await import(workerData.bundle); const db=openDb(workerData.file); try { const result=confirmRun(db,workerData.userId,workerData.runId,workerData.token,new Date(workerData.now)); parentPort.postMessage(result.status); } catch(e) { parentPort.postMessage('error'); } finally { db.close(); } })().catch(()=>parentPort.postMessage('error'));`,{eval:true,workerData:{file:path.join(dir,'guard.db'),userId:r.userId,runId:r.runId,token:r.token,now:now.toISOString(),bundle:moduleUrl}});
+    worker.once('message',value=>{resolve(value as string);worker.terminate();});worker.once('error',reject);
+  })));
+  expect(results.filter(r=>r==='succeeded')).toHaveLength(1);
   expect(db.get<{n:number}>('SELECT COUNT(*) n FROM reservations WHERE room_id=? AND date=? AND start_min=960 AND status=\'active\'',reserve.room_id,reserve.date)?.n).toBe(1);
 });

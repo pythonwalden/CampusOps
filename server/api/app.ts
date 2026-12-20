@@ -7,6 +7,12 @@ import { listReservations } from '../domain/reservations';
 import { listErrands } from '../domain/errands';
 import type { HealthView, SessionView } from '../../shared/api';
 import type { LlmProvider } from '../../shared/llm';
+import { messageBody, confirmBody, emptyBody, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
+import { createRun, continueRun } from '../agent/runtime';
+import { OpenAICompatibleProvider } from '../llm/openai';
+import { RuleMockProvider } from '../llm/mock';
+import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
+import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
 
 const COOKIE = 'campusops_session';
 export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string }
@@ -29,6 +35,9 @@ function error(c: Context, status: number, code: string, message: string) { retu
 
 export function createApp(options: AppOptions): CampusApp {
   const { db } = options, clock = options.now ?? (() => new Date());
+  const provider=options.provider ?? (process.env.LLM_PROVIDER==='mock' ? new RuleMockProvider(clock) : new OpenAICompatibleProvider());
+  const confirmationTokens=new Map<string,string>();
+  const rateHistory=new Map<string,number[]>();
   const app: CampusApp = new Hono<{ Variables: Variables }>();
   app.use('/api/*', async (c, next) => {
     const now = clock(), token = cookieValue(c), hash = token ? sha256(token) : '';
@@ -44,8 +53,8 @@ export function createApp(options: AppOptions): CampusApp {
   });
   app.onError((e,c) => { console.error('api internal error', e instanceof Error ? e.name : 'unknown'); return error(c,500,'internal_error','服务暂时不可用'); });
   app.get('/api/health', (c) => {
-    const configured = options.provider?.id === 'mock' || Boolean(process.env.LLM_BASE_URL && process.env.LLM_API_KEY && process.env.LLM_MODEL);
-    const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:options.provider?.id === 'mock' || process.env.LLM_PROVIDER === 'mock' ? 'mock' : 'openai',configured,model:options.provider?.model ?? process.env.LLM_MODEL ?? null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'} };
+    const configured=provider.id==='mock' || Boolean(process.env.LLM_BASE_URL && process.env.LLM_API_KEY && process.env.LLM_MODEL);
+    const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:provider.id==='mock'?'mock':'openai',configured,model:provider.model || process.env.LLM_MODEL || null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'} };
     return c.json(result);
   });
   app.get('/api/session', (c) => {
@@ -59,6 +68,67 @@ export function createApp(options: AppOptions): CampusApp {
   });
   app.get('/api/my/reservations',(c) => c.json({reservations:listReservations({db,userId:c.get('userId'),now:clock()})}));
   app.get('/api/my/errands',(c) => c.json({errands:listErrands({db,userId:c.get('userId'),now:clock()})}));
+  const runForUser=(id:string,userId:string)=>db.get<Record<string,unknown>>('SELECT * FROM runs WHERE id=? AND user_id=?',id,userId);
+  const runView=(id:string,userId:string):RunView|null=>{
+    const raw=runForUser(id,userId); if(!raw) return null;
+    const usage=JSON.parse(String(raw.usage));
+    const run:RunDto={run_id:String(raw.id),seq:Number(raw.seq),status:raw.status as RunDto['status'],title:String(raw.title),provider:raw.provider as string|null,model:raw.model as string|null,created_at:String(raw.created_at),updated_at:String(raw.updated_at),finished_at:raw.finished_at as string|null,usage,duration_ms:Number(raw.duration_ms),turns_used:Number(raw.turns_used),question:raw.question as string|null,error:raw.error?JSON.parse(String(raw.error)):null,model_note:raw.model_note as string|null};
+    const steps:StepDto[]=db.all('SELECT * FROM run_steps WHERE run_seq=? ORDER BY seq',run.seq).map(s=>({seq:Number(s.seq),type:s.type as StepDto['type'],status:s.status as StepDto['status'],summary:String(s.summary),data:JSON.parse(String(s.data)),duration_ms:s.duration_ms===null?null:Number(s.duration_ms),created_at:String(s.created_at)}));
+    const pending_actions:PendingActionDto[]=db.all('SELECT id,position,action_type,params,status,error FROM pending_actions WHERE run_seq=? ORDER BY position,id',run.seq).map(a=>({id:String(a.id),position:Number(a.position),action_type:a.action_type as PendingActionDto['action_type'],params:JSON.parse(String(a.params)),status:a.status as PendingActionDto['status'],error:a.error?JSON.parse(String(a.error)):null}));
+    return {run,steps,pending_actions,confirmation_token:run.status==='AWAITING_CONFIRMATION'?confirmationTokens.get(id) ?? null:null,receipt:raw.receipt?JSON.parse(String(raw.receipt)):null,llm_mode:provider.id==='mock'?'mock':'real'};
+  };
+  const owned=(c:Context<{Variables:Variables}>,id:string)=>runForUser(id,c.get('userId'));
+  const rate=(c:Context<{Variables:Variables}>)=>{
+    const now=clock().getTime(),ip=(c.req.header('x-forwarded-for')??'local').split(',')[0]!.trim().slice(0,80),key=`${ip}|${c.get('sessionId')}`;
+    const recent=(rateHistory.get(key)??[]).filter(t=>now-t<3600000); const minute=recent.filter(t=>now-t<60000).length;
+    if(minute>=RATE_LIMIT_PER_MINUTE||recent.length>=RATE_LIMIT_PER_HOUR) return false;
+    recent.push(now);rateHistory.set(key,recent);return true;
+  };
+  const startRun=(promise:Promise<{runId:string;confirmationToken:string|null}>,idempotency?:{key:string;userId:string})=>{
+    promise.then(result=>{if(result.confirmationToken)confirmationTokens.set(result.runId,result.confirmationToken);if(idempotency)db.run('UPDATE idempotency_keys SET result=? WHERE key=?',JSON.stringify({run_id:result.runId}),idempotency.key);}).catch(()=>{});
+  };
+  app.post('/api/runs',async c=>{
+    if(!rate(c)) return error(c,429,'rate_limited','请求过于频繁，请稍后再试');
+    const parsed=messageBody.safeParse(await c.req.json().catch(()=>null)); if(!parsed.success) return error(c,400,'invalid_request','请求内容无效');
+    const userId=c.get('userId'),header=c.req.header('Idempotency-Key');
+    if(header && (!/^[\w.:-]{8,128}$/.test(header))) return error(c,400,'invalid_idempotency_key','幂等键格式无效');
+    const key=header?`${userId}:create:${header}`:null;
+    if(key){const previous=db.get<{result:string}>('SELECT result FROM idempotency_keys WHERE key=?',key);if(previous){const id=(JSON.parse(previous.result) as {run_id:string}).run_id;const existing=runView(id,userId);return existing?c.json(existing):error(c,404,'not_found','运行记录不存在');}}
+    const promise=createRun({db,provider,userId,now:clock},parsed.data.message);
+    const first=db.get<{id:string}>('SELECT id FROM runs WHERE user_id=? ORDER BY seq DESC LIMIT 1',userId)!;
+    if(key) db.run('INSERT INTO idempotency_keys(key,user_id,scope,result,created_at) VALUES(?,?,\'create\',?,?)',key,userId,JSON.stringify({run_id:first.id}),clock().toISOString());
+    const resultPromise=promise.then(r=>({runId:r.runId,confirmationToken:r.confirmationToken})); startRun(resultPromise,key?{key,userId}:undefined);
+    if(c.req.query('wait')==='1') {const result=await resultPromise;if(result.confirmationToken) confirmationTokens.set(result.runId,result.confirmationToken);if(key) db.run('UPDATE idempotency_keys SET result=? WHERE key=?',JSON.stringify({run_id:result.runId}),key);return c.json(runView(result.runId,userId),201);}
+    return c.json(runView(first.id,userId),202);
+  });
+  app.post('/api/runs/:id/messages',async c=>{
+    if(!rate(c)) return error(c,429,'rate_limited','请求过于频繁，请稍后再试');
+    const id=c.req.param('id'),raw=owned(c,id);if(!raw)return error(c,404,'not_found','运行记录不存在');
+    if(raw.status!=='NEEDS_INPUT')return error(c,409,'invalid_state','当前运行不在等待补充信息');
+    const parsed=messageBody.safeParse(await c.req.json().catch(()=>null));if(!parsed.success)return error(c,400,'invalid_request','请求内容无效');
+    const promise=continueRun({db,provider,userId:c.get('userId'),now:clock},raw as never,parsed.data.message).then(r=>({runId:r.runId,confirmationToken:r.confirmationToken}));startRun(promise);
+    if(c.req.query('wait')==='1'){const result=await promise;if(result.confirmationToken)confirmationTokens.set(id,result.confirmationToken);return c.json(runView(id,c.get('userId')));}
+    return c.json(runView(id,c.get('userId')),202);
+  });
+  app.post('/api/runs/:id/retry',async c=>{
+    if(!rate(c))return error(c,429,'rate_limited','请求过于频繁，请稍后再试');
+    const id=c.req.param('id'),raw=owned(c,id);if(!raw)return error(c,404,'not_found','运行记录不存在');
+    const parsed=emptyBody.safeParse(await c.req.json().catch(()=>({})));if(!parsed.success)return error(c,400,'invalid_request','请求内容无效');
+    if(raw.status!=='BLOCKED'&&raw.status!=='FAILED')return error(c,409,'invalid_state','当前运行不能重新安排');
+    const promise=continueRun({db,provider,userId:c.get('userId'),now:clock},raw as never,'请根据原始需求重新安排，保留所有约束。').then(r=>({runId:r.runId,confirmationToken:r.confirmationToken}));startRun(promise);
+    if(c.req.query('wait')==='1'){const result=await promise;if(result.confirmationToken)confirmationTokens.set(id,result.confirmationToken);return c.json(runView(id,c.get('userId')));}
+    return c.json(runView(id,c.get('userId')),202);
+  });
+  app.get('/api/runs/:id',c=>{const view=runView(c.req.param('id'),c.get('userId'));return view?c.json(view):error(c,404,'not_found','运行记录不存在');});
+  app.post('/api/runs/:id/confirm',async c=>{
+    const id=c.req.param('id'),raw=owned(c,id);if(!raw)return error(c,404,'not_found','运行记录不存在');
+    const parsed=confirmBody.safeParse(await c.req.json().catch(()=>null));if(!parsed.success)return error(c,400,'invalid_request','请求内容无效');
+    try {const result=confirmRun(db,c.get('userId'),id,parsed.data.confirmation_token,clock());if('ok'in result&&result.ok===false)return c.json(result.body,409);confirmationTokens.delete(id);return c.json(result);} catch(e){if(e instanceof GuardError)return error(c,e.status,e.code,e.message);throw e;}
+  });
+  app.post('/api/runs/:id/cancel',c=>{
+    const id=c.req.param('id');if(!owned(c,id))return error(c,404,'not_found','运行记录不存在');
+    try{cancelPending(db,c.get('userId'),id,clock());confirmationTokens.delete(id);return c.json(runView(id,c.get('userId')));}catch(e){if(e instanceof GuardError)return error(c,e.status,e.code,e.message);throw e;}
+  });
   app.notFound((c) => error(c,404,'not_found','资源不存在'));
   return app;
 }
