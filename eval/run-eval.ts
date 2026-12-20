@@ -87,7 +87,7 @@ async function evaluate(scenario: Scenario) {
     if (scenario.competitor && view.run.status === 'AWAITING_CONFIRMATION' && view.confirmation_token) {
       const rivalSession = cookie(await fetch(`${base}/api/session`));
       const rivalCall: ToolCall = { id: 'eval-competitor-call', type: 'function', function: { name: scenario.competitor.tool, arguments: JSON.stringify(expand(scenario.competitor.args)) } };
-      const rivalApp = createApp({ db, provider: new ScriptedMockProvider([assistant(null, [rivalCall])]), now });
+      const rivalApp = createApp({ db, provider: new ScriptedMockProvider([assistant(null, [rivalCall]), assistant('方案已整理好，请确认后执行。')]), now });
       // A second real HTTP listener represents an independent session while sharing this scenario's SQLite file.
       const rivalBase = await new Promise<string>((resolve) => { const rivalServer = serve({ fetch: rivalApp.fetch, port: 0, hostname: '127.0.0.1' }, info => resolve(`http://127.0.0.1:${info.port}`));
         setTimeout(() => rivalServer.close(), 1500).unref(); });
