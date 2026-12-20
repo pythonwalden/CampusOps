@@ -90,3 +90,7 @@ Node 启动脚本不会自动加载 `.env`；请在启动服务的 shell 或进�
 - “哈尔滨工业大学校园”仅是虚构场景背景；场地、占用与示例都为合成数据。项目不代表学校或其部门。
 
 设计规格保持在 [`docs/superpowers/specs/2026-12-20-campusops-design.md`](docs/superpowers/specs/2026-12-20-campusops-design.md)，当前状态见 [`docs/STATUS.md`](docs/STATUS.md)，案例复盘见 [`docs/CASE-STUDY.md`](docs/CASE-STUDY.md)。
+
+## 许可
+
+本项目以 MIT License 开源，详见 [LICENSE](LICENSE)。欢迎学习、修改与复用；转载或再发布请保留版权与许可证声明。
