@@ -1,6 +1,8 @@
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { RunView, ReservationView, ErrandView, HealthView } from '../shared/api';
+import type { RunView, ReservationView, ErrandView, HealthView, AvailabilityBlock, AvailabilityRoom, AvailabilityView } from '../shared/api';
+import { AvailabilityBoard } from './components/AvailabilityBoard';
+import { initialBoardDate } from './lib/dates';
 import './style.css';
 
 const examples = [
@@ -31,6 +33,12 @@ function App() {
   const [mine, setMine] = useState<{ reservations: ReservationView[]; errands: ErrandView[] }>({ reservations: [], errands: [] });
   const [providerMode, setProviderMode] = useState<'mock' | 'real' | null>(null);
   const [expanded, setExpanded] = useState<number[]>([]);
+  const [today, setToday] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [availability, setAvailability] = useState<AvailabilityView | null>(null);
+  const [boardLoading, setBoardLoading] = useState(false);
+  const [boardError, setBoardError] = useState('');
+  const [boardTick, setBoardTick] = useState(0);
   const pending = run?.run.status === 'AWAITING_CONFIRMATION';
   const statusTitle = run?.run.status === 'SUCCEEDED' && !run.receipt ? '已完成查询' : (run ? titles[run.run.status] ?? run.run.status : '待命');
   const locked = busy || run?.run.status === 'PLANNING';
@@ -39,7 +47,23 @@ function App() {
     catch (e) { setError(e instanceof Error ? e.message : '读取记录失败'); }
   };
   useEffect(() => { void refreshMine(); }, []);
-  useEffect(() => { void api<HealthView>('/api/health').then(h => setProviderMode(h.llm.provider === 'mock' ? 'mock' : 'real')).catch(e => setError(e instanceof Error ? e.message : '读取服务模式失败')); }, []);
+  useEffect(() => {
+    void api<HealthView>('/api/health').then(h => {
+      setProviderMode(h.llm.provider === 'mock' ? 'mock' : 'real');
+      setToday(h.time.today);
+      setSelectedDate(prev => prev || initialBoardDate(h.time.today, h.time.now));
+    }).catch(e => setError(e instanceof Error ? e.message : '读取服务模式失败'));
+  }, []);
+  useEffect(() => {
+    if (!selectedDate) return;
+    let cancelled = false;
+    setBoardLoading(true);
+    void api<AvailabilityView>(`/api/availability?date=${encodeURIComponent(selectedDate)}`)
+      .then(view => { if (cancelled) return; setAvailability(view); setToday(view.today); setBoardError(''); })
+      .catch(e => { if (!cancelled) setBoardError(e instanceof Error ? e.message : '读取场地余量失败'); })
+      .finally(() => { if (!cancelled) setBoardLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedDate, boardTick]);
   useEffect(() => {
     if (!run || run.run.status !== 'PLANNING') return;
     const id = run.run.run_id;
@@ -52,7 +76,7 @@ function App() {
   const confirm = async () => {
     if (!run?.confirmation_token) return;
     setBusy(true); setError('');
-    try { await api(`/api/runs/${run.run.run_id}/confirm`, { method: 'POST', body: JSON.stringify({ confirmation_token: run.confirmation_token }) }); setRun(await api(`/api/runs/${run.run.run_id}`)); await refreshMine(); }
+    try { await api(`/api/runs/${run.run.run_id}/confirm`, { method: 'POST', body: JSON.stringify({ confirmation_token: run.confirmation_token }) }); setRun(await api(`/api/runs/${run.run.run_id}`)); await refreshMine(); setBoardTick(t => t + 1); }
     catch (e) { setError(e instanceof Error ? e.message : '确认失败'); try { setRun(await api(`/api/runs/${run.run.run_id}`)); } catch { /* retain useful local error */ } }
     finally { setBusy(false); }
   };
@@ -63,10 +87,17 @@ function App() {
   const receipt = run?.receipt;
   const isError = run && ['BLOCKED', 'FAILED', 'CANCELLED'].includes(run.run.status);
   const duration = useMemo(() => run?.run.duration_ms ?? 0, [run?.run.duration_ms]);
+  const pickSlot = (room: AvailabilityRoom, block: AvailabilityBlock) => {
+    if (locked) return;
+    const needs = room.amenities.includes('outlets') ? '，需要插座' : '';
+    setMessage(`${selectedDate} ${block.start}–${block.end}，预约${room.name}（${room.capacity} 人，用途：小组讨论${needs}）。`);
+    document.getElementById('request')?.focus();
+  };
   return <main className="shell">
     <header className="topbar"><a className="wordmark" href="#top" onClick={() => setView('dispatch')}><span className="seal">C<span>·</span>O</span><span>CAMPUS<span className="wordmark-light">OPS</span><small>校 园 服 务 调 度</small></span></a><div className="top-meta"><span className="mode"><i />{providerMode === 'mock' ? '规则模拟 · 本地演示' : providerMode === 'real' ? '真实模型 · 服务端调用' : '正在读取服务模式…'}</span><button className="quiet reset" onClick={reset} disabled={locked}>重置会话 ↻</button></div></header>
     <div className="notice"><span>独立作品</span><b> / </b>合成数据 · 非官方 · 演示记录不会连接真实校园服务</div>
     <section className="hero" id="top"><div className="eyebrow"><span>01</span> DISPATCH DESK <span className="line" /></div><div className="hero-title"><h1>校园事务，<br /><em>先排清楚。</em></h1><p>说清楚要办的事。Agent 查询可用资源、整理方案；<br className="desktop" />每一项写入，都等你核对后亲自确认。</p></div><div className="composer"><label htmlFor="request">调度需求 <span>自然语言 · 最多 500 字</span></label><textarea id="request" value={message} onChange={e => setMessage(e.target.value)} placeholder="例如：明天下午约一个研讨间……" maxLength={500} disabled={!!locked} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') submit(); }} /><div className="compose-foot"><span>{message.length} / 500 <kbd>⌘</kbd><kbd>↵</kbd> 提交</span><button className="primary" disabled={!message.trim() || !!locked} onClick={submit}>{locked ? '正在处理…' : '开始编排'} <span>↗</span></button></div><div className="examples"><span>试一个</span>{examples.map((x, i) => <button key={i} onClick={() => setMessage(x)} disabled={!!locked}><b>0{i + 1}</b>{['双事务 · 备选时间', '只问可约时段', '缺少截止时间'][i]}<span>↗</span></button>)}</div></div></section>
+    {selectedDate && <div id="availability" className="availability-wrap"><AvailabilityBoard view={availability} selectedDate={selectedDate} today={today} loading={boardLoading} error={boardError} onSelectDate={setSelectedDate} onRetry={() => setBoardTick(t => t + 1)} onPick={pickSlot} /></div>}
     <div className="section-divider"><span>LIVE RUN / 工作区</span><span>{run ? `RUN-${String(run.run.seq).padStart(4, '0')}` : '等待调度输入'}</span></div>
     <section className="workspace">
       <article className="paper order"><div className="paper-head"><span>调 度 单 <small>DISPATCH ORDER</small></span><span className={`status ${isError ? 'bad' : receipt ? 'good' : pending ? 'warm' : ''}`}>{statusTitle}</span></div>
