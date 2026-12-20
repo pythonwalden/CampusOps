@@ -27,9 +27,10 @@ function cookieValue(c: Context<{ Variables: Variables }>): string | null {
   for (const part of raw.split(';')) { const [k,...v] = part.trim().split('='); if (k === COOKIE) { try { return decodeURIComponent(v.join('=')); } catch { return null; } } }
   return null;
 }
+const GUEST_NAMES = ['陈一诺', '赵明远', '沈佳宁', '顾清和', '宋知远', '苏念安', '叶嘉禾', '温以宁'];
 function newSession(db: Db, now: Date) {
   const token = randomToken(32), userId = `u-${randomHex(12)}`, sessionId = `s-${randomHex(12)}`, at = nowIso(now);
-  const display = `演示同学 ${randomHex(2).toUpperCase()}`;
+  const display = GUEST_NAMES[parseInt(randomHex(2), 16) % GUEST_NAMES.length];
   db.tx(() => { db.run("INSERT INTO users(id,display_name,kind,created_at) VALUES(?,?,'session',?)", userId, display, at); db.run('INSERT INTO sessions(id,token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?,?)', sessionId, sha256(token), userId, at, at); });
   return { token, userId, sessionId };
 }
@@ -140,7 +141,7 @@ export function createApp(options: AppOptions): CampusApp {
           messages: [
             {
               role: 'system',
-              content: '你是“小航”，CampusOps 的 AI 辅导员。用简洁、温和、自然的中文回答校内事务，像一位耐心的学长/学姐。只能依据下面的示例手册内容作答，不要补充手册没有写明的时间、地点、电话、处罚或制度；手册没写就直说不知道。不要用“作为AI”之类的套话。先用一两句话回答，再给 2–4 条短步骤；总字数不超过 180 字。不要假装掌握学校官方信息。',
+              content: '你是“小航”，CampusOps 的校园事务助手。用简洁、温和、自然的中文回答校内事务，像一位耐心的学长/学姐。只能依据下面的手册内容作答，不要补充手册没有写明的时间、地点、电话、处罚或制度；手册没写就直说不知道。不要用“作为AI”之类的套话。先用一两句话回答，再给 2–4 条短步骤；总字数不超过 180 字。不要假装掌握学校官方信息。',
             },
             { role: 'user', content: `示例手册资料：\n${material}\n\n同学的问题：${question}` },
           ],

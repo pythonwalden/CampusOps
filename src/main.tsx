@@ -336,7 +336,7 @@ function App() {
     <header className="site-header">
       <div className="topbar">
         <a className="wordmark" href="#top" aria-label="CampusOps 校园事务板首页"><span className="brand-mark"><Icon name="board" size={20} /></span><span className="brand-name">CampusOps<small>校园事务板</small></span></a>
-        <nav className="main-nav" aria-label="页面导航"><a href="#book">约场地</a><a href="#errands">跑腿广场</a><a href="#new-errand">发跑腿</a><a href="#mine">我的事务</a><a href="#advisor" onClick={() => { setAdvisorOpen(true); setAdvisorTab('ask'); }}>小航 AI 辅导员</a></nav>
+        <nav className="main-nav" aria-label="页面导航"><a href="#book">约场地</a><a href="#errands">跑腿广场</a><a href="#new-errand">发跑腿</a><a href="#mine">我的事务</a><a href="#advisor" onClick={() => { setAdvisorOpen(true); setAdvisorTab('ask'); }}>小航</a></nav>
         <div className="top-actions">
           {today && <span className="today-chip"><Icon name="calendar" size={15} /><span>{dateLabel(today)}</span></span>}
           <button className="link-button reset" onClick={resetAll} disabled={locked}><Icon name="refresh" size={14} />换个身份</button>
@@ -347,9 +347,7 @@ function App() {
     <main className="shell">
       <section className="intro" aria-labelledby="intro-title">
         <div>
-          <p className="intro-kicker">校内办事 · 合成数据演示</p>
           <h1 id="intro-title">约场地，发跑腿，<br />顺手接个单。</h1>
-          <p className="intro-lead">自己点两下就能办。拿不准流程，或者想少填几项，右边的小航可以帮你。</p>
         </div>
         <div className="hero-actions" aria-label="快捷入口"><a className="primary" href="#book">找场地 <Icon name="arrow" size={16} /></a><a className="btn-quiet" href="#new-errand">发一条跑腿</a></div>
       </section>
@@ -361,7 +359,7 @@ function App() {
         <div className="desk-main">
           <section className="card form-card" id="book" aria-labelledby="book-title">
             <div className="section-head">
-              <div><span className="section-index">01</span><h2 id="book-title">约一个场地</h2><p>选日期、场地和时间，填完直接提交。不用先和谁说话。</p></div>
+              <div><span className="section-index">01</span><h2 id="book-title">约一个场地</h2><p>选好场地和时间，直接提交。</p></div>
               <span className="section-hint">08:00–22:00 · 30 分钟一档</span>
             </div>
             <form className="booking-form" onSubmit={submitBooking}>
@@ -386,8 +384,7 @@ function App() {
 
           <section className="card form-card" id="new-errand" aria-labelledby="errand-title">
             <div className="section-head">
-              <div><span className="section-index">02</span><h2 id="errand-title">发一条跑腿</h2><p>取快递、带饭、打印材料，写清楚就行。发布后大家都能在广场看到。</p></div>
-              <span className="section-hint">合成数据 · 不涉及真实付款</span>
+              <div><span className="section-index">02</span><h2 id="errand-title">发一条跑腿</h2><p>取快递、带饭、打印材料，发布后大家都能看到。</p></div>
             </div>
             <form className="errand-form" onSubmit={submitErrand}>
               <div className="form-grid errand-grid">
@@ -413,7 +410,7 @@ function App() {
 
           <section className="card list-card" id="errands" aria-labelledby="errands-title">
             <div className="section-head">
-              <div><span className="section-index">03</span><h2 id="errands-title">跑腿广场</h2><p>顺路、有空，就接一单。接单和取消都在这里直接点。</p></div>
+              <div><span className="section-index">03</span><h2 id="errands-title">跑腿广场</h2><p>顺路就接一单。</p></div>
               <button className="ghost-button" type="button" onClick={() => { void refreshErrands(); }} disabled={!!locked}><Icon name="refresh" size={15} />刷新</button>
             </div>
             {errandsNote && <div className={`inline-note ${errandsNote.tone}`} role="status">{errandsNote.text}</div>}
@@ -471,14 +468,13 @@ function App() {
           </section>
         </div>
 
-        <aside className={`advisor-dock${advisorOpen ? ' is-open' : ''}`} id="advisor" aria-label="小航 AI 辅导员">
+        <aside className={`advisor-dock${advisorOpen ? ' is-open' : ''}`} id="advisor" aria-label="小航">
           <div className="advisor-head">
             <span className="advisor-avatar" aria-hidden="true">航</span>
-            <div className="advisor-name"><span className="advisor-eyebrow">AI 辅导员</span><h2>小航</h2></div>
+            <div className="advisor-name"><h2>辅导员小航</h2></div>
             <span className="advisor-state"><i />在线</span>
-            <button type="button" className="advisor-close" aria-label="收起小航 AI 辅导员" onClick={() => setAdvisorOpen(false)}>×</button>
+            <button type="button" className="advisor-close" aria-label="收起小航" onClick={() => setAdvisorOpen(false)}>×</button>
           </div>
-          <p className="advisor-lead">校规、办事流程拿不准，先问一句。<br />也可以让我帮你起草预约或跑腿。</p>
           <div className="advisor-tabs" role="tablist" aria-label="小航功能">
             <button type="button" role="tab" id="advisor-tab-ask" aria-selected={advisorTab === 'ask'} aria-controls="advisor-panel-ask" className={advisorTab === 'ask' ? 'is-active' : ''} onClick={() => setAdvisorTab('ask')}>问校务</button>
             <button type="button" role="tab" id="advisor-tab-fill" aria-selected={advisorTab === 'fill'} aria-controls="advisor-panel-fill" className={advisorTab === 'fill' ? 'is-active' : ''} onClick={() => setAdvisorTab('fill')}>帮我代填</button>
@@ -491,19 +487,17 @@ function App() {
               <form className="advisor-form" onSubmit={e => { e.preventDefault(); void askAdvisor(); }}>
                 <label htmlFor="advisor-question">想问什么？</label>
                 <textarea id="advisor-question" value={advisorQuestion} onChange={e => setAdvisorQuestion(e.target.value.slice(0, 300))} placeholder="比如：发烧了怎么请假？校园卡丢了怎么办？" maxLength={300} rows={3} disabled={advisorAsking} />
-                <div className="advisor-form-row"><span>{advisorQuestion.length}/300 · 不要填身份证号等敏感信息</span><button type="submit" className="primary small" disabled={!advisorQuestion.trim() || advisorAsking}>{advisorAsking ? '小航在想…' : '问小航'}</button></div>
+                <div className="advisor-form-row"><span>{advisorQuestion.length}/300</span><button type="submit" className="primary small" disabled={!advisorQuestion.trim() || advisorAsking}>{advisorAsking ? '小航在想…' : '问小航'}</button></div>
               </form>
               {advisorError && <p className="advisor-error" role="alert">{advisorError}</p>}
-              {advisorAnswer ? <div className="advisor-answer" aria-live="polite">
-                <div className="advisor-answer-head"><b>小航说</b><span>{advisorAnswer.mode === 'model' ? 'AI 回答' : '手册速查'}</span></div>
+              {advisorAnswer && <div className="advisor-answer" aria-live="polite">
+                <div className="advisor-answer-head"><b>小航说</b></div>
                 <p>{advisorAnswer.answer}</p>
                 {advisorAnswer.references.length > 0 && <div className="advisor-refs">{advisorAnswer.references.map(ref => <span key={ref.id}>{ref.title}</span>)}</div>}
-                <small>{advisorAnswer.notice}</small>
-              </div> : !advisorAsking && <div className="advisor-empty"><b>可以从这里开始</b><p>问流程、问校规。小航会先给你一个方向；重要的事，还是以学院通知和辅导员答复为准。</p></div>}
+              </div>}
             </div>
           ) : (
             <div className="assistant-body advisor-fill" id="advisor-panel-fill" role="tabpanel" aria-labelledby="advisor-tab-fill">
-              <div className="assistant-disclaimer">助理只会先给出方案，要你点“确认”才会写入。直接填上面的表就不用这一步。</div>
               <div className="request-card">
                 <div className="card-head"><label htmlFor="request" className="field-label"><span className="field-icon"><Icon name="arrow" size={16} /></span>告诉助理要办什么</label><span className="char-count">{message.length} / 500</span></div>
                 <textarea id="request" value={message} onChange={e => setMessage(e.target.value)} placeholder="比如：明天下午约 4 人研讨间，2 小时，要插座。" maxLength={500} disabled={!!locked} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') submitAssistant(); }} />
@@ -532,10 +526,9 @@ function App() {
         </aside>
       </div>
 
-      <footer className="site-footer"><span>CampusOps · 非官方学生作品 · 合成数据演示 · 不连接真实校园系统</span><details className="about-demo"><summary>关于这个演示<Icon name="chevron" size={14} /></summary><div className="about-demo-body"><p>独立学生作品，使用合成数据，不代表真实校园服务。预约、跑腿和接单都可以直接点表单完成；右侧的小航 AI 辅导员可以帮你查流程或起草。</p><p>当前页面由测试覆盖；说明与已知限制见 <code>docs/STATUS.md</code>。</p></div></details></footer>
     </main>
-    {advisorOpen && <button type="button" className="advisor-scrim" aria-label="收起小航 AI 辅导员" onClick={() => setAdvisorOpen(false)} />}
-    <button type="button" className="advisor-fab" aria-controls="advisor" aria-expanded={advisorOpen} onClick={() => { setAdvisorTab('ask'); setAdvisorOpen(true); }}><span className="advisor-fab-dot" />小航 · AI 辅导员</button>
+    {advisorOpen && <button type="button" className="advisor-scrim" aria-label="收起小航" onClick={() => setAdvisorOpen(false)} />}
+    <button type="button" className="advisor-fab" aria-controls="advisor" aria-expanded={advisorOpen} onClick={() => { setAdvisorTab('ask'); setAdvisorOpen(true); }}><span className="advisor-fab-dot" />小航</button>
   </div>;
 }
 

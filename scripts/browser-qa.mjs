@@ -30,6 +30,10 @@ try {
   await owner.getByRole('heading', { name: /约场地，发跑腿/ }).waitFor({ timeout: 10000 });
   if (await owner.getByRole('heading', { name: /今天要办什么/ }).count()) throw new Error('Old AI-first hero is still rendered');
   if (await owner.locator('#assistant').count()) throw new Error('The old bottom assistant is still rendered');
+  const pageCopy = await owner.locator('body').innerText();
+  for (const leftover of ['合成数据演示', '关于这个演示', 'AI 辅导员', '演示数据', '非官方学生作品']) {
+    if (pageCopy.includes(leftover)) throw new Error(`Leftover demo copy is still visible: ${leftover}`);
+  }
   if (!(await owner.locator('#advisor').isVisible())) throw new Error('The advisor should be visible on desktop');
   if (await owner.locator('#advisor').evaluate(el => getComputedStyle(el).position) !== 'sticky') throw new Error('Desktop advisor should stick while scrolling');
   if (!(await owner.locator('#advisor .advisor-name').innerText()).includes('小航')) throw new Error('The advisor should have a name');

@@ -66,7 +66,6 @@ export function AvailabilityBoard({
             <p>每天 08:00–22:00 · 30 分钟一档</p>
           </div>
         </div>
-        <span className="board-badge"><i />演示数据</span>
       </div>
 
       {dates.length > 0 && (
