@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Db } from '../db';
-import { nowIso, todayStr } from '../clock';
+import { dateInRange, isValidDate, nowIso, todayStr } from '../clock';
 import { randomToken, randomHex, sha256 } from '../util/crypto';
 import { listReservations } from '../domain/reservations';
 import { listErrands } from '../domain/errands';
@@ -13,6 +13,7 @@ import { OpenAICompatibleProvider } from '../llm/openai';
 import { RuleMockProvider } from '../llm/mock';
 import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
 import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
+import { availabilityView } from '../domain/availability';
 
 const COOKIE = 'campusops_session';
 export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string; secureCookies?: boolean }
@@ -56,6 +57,14 @@ export function createApp(options: AppOptions): CampusApp {
     const configured=provider.id==='mock' || Boolean(process.env.LLM_BASE_URL && process.env.LLM_API_KEY && process.env.LLM_MODEL);
     const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:provider.id==='mock'?'mock':'openai',configured,model:provider.model || process.env.LLM_MODEL || null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'} };
     return c.json(result);
+  });
+  app.get('/api/availability', (c) => {
+    const raw = c.req.query('date');
+    const date = raw || todayStr(clock());
+    if (!isValidDate(date) || !dateInRange(date, todayStr(clock()))) {
+      return error(c, 422, 'invalid_date', '日期需为 YYYY-MM-DD，且在可预约的 7 天内');
+    }
+    return c.json(availabilityView(db, date, clock()));
   });
   app.get('/api/session', (c) => {
     const user = db.get<{ id: string; display_name: string }>('SELECT id,display_name FROM users WHERE id=?',c.get('userId'))!;

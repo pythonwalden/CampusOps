@@ -167,3 +167,30 @@ export interface HealthView {
   llm: { provider: 'openai' | 'mock'; configured: boolean; model: string | null };
   time: { now: string; today: string; tz: string };
 }
+
+export type AvailabilityBlockState = 'free' | 'busy' | 'past';
+
+export interface AvailabilityBlock {
+  start: string;
+  end: string;
+  state: AvailabilityBlockState;
+}
+
+export interface AvailabilityRoom {
+  id: string;
+  name: string;
+  kind: string;
+  capacity: number;
+  amenities: string[];
+  location: string;
+  blocks: AvailabilityBlock[];
+}
+
+export interface AvailabilityView {
+  date: string;
+  today: string;
+  open: string;
+  close: string;
+  source: 'synthetic';
+  rooms: AvailabilityRoom[];
+}
