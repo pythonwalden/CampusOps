@@ -37,7 +37,7 @@
 | 公网 HTTPS 只读检查（手动优先版，2026-12-20） | 通过；桌面 1440px、390px 均加载成功，4 行空档与 4 条跑腿，控制台错误 0、横向溢出 0px |
 | 真实模型线上 API 冒烟（2026-12-20 晚，**手动改版前**） | 通过；4 次模型调用、16.1 秒、12,700 tokens，进入待确认；确认后 `SUCCEEDED`，返回预约与跑腿回执 |
 | 真实模型线上浏览器冒烟（2026-12-20 晚，**手动改版前的深色界面**） | 通过；约 15.6 秒出现 2 项待确认动作，确认后“已核验提交”，控制台错误 0 |
-| 迁移到 Lighthouse 后复验（2026-12-21 02:00 左右） | 通过；新机 `111.230.145.111`，DNSPod `campusops` A 记录已切换；`https://campusops.huangzhenyang.cn/` 200，证书由 Let's Encrypt DNS-01 签发（到期 2027-03-20）；`/api/health` 返回 `provider=openai, configured=true, model=deepseek-v4.1-flash`；`/api/errands` 4 条，未登录访客联系方式和取件码为 null；`POST /api/advisor` 返回 200、`mode:model`、1 条引用、约 6.85 秒。未在公网重跑写事务 |
+| 迁移到 Lighthouse 后复验（2026-12-21 02:00 左右） | 通过；新机 `111.230.145.111`，DNSPod `campusops` A 记录已切换；`https://campusops.huangzhenyang.cn/` 200，证书由 Let's Encrypt DNS-01 签发（到期 2027-03-21 01:04 北京时间）；`/api/health` 返回 `provider=openai, configured=true, model=deepseek-v4.1-flash`；`/api/errands` 4 条，未登录访客联系方式和取件码为 null；`POST /api/advisor` 返回 200、`mode:model`、1 条引用、约 6.85 秒。未在公网重跑写事务 |
 
 2026-12-20 手动优先版的公网只读检查是在重置干净合成库之后进行的。2026-12-21 的小航 + 细节版上线后，公网 API/Edge 检查了真实模型的小航问答；为保持演示库可读，没有在公网重跑写入流程。公网健康接口返回 `provider=openai, configured=true, model=deepseek-v4.1-flash`。完整评测见 [`eval/results/latest.json`](../eval/results/latest.json)。
 
@@ -46,7 +46,7 @@
 ## 未完成与限制
 
 - `npm run eval` 的 22/22 是确定性脚本 mock，不代表真实模型效果。真实模型完成了手动改版前的 API 与浏览器两次线上冒烟；小航 + 细节版上线后，公网验证了小航的真实模型问答（API 与 Edge）和只读数据，尚未用真实模型重跑手动改版后的写事务，也没有真实模型的 22 场景评测、泛化、稳定性或成本结论。
-- 公网演示已部署在腾讯云 Lighthouse 轻量应用服务器（单机 Node 22.24 + SQLite + Caddy；2026-12-21 从 CVM 迁入）。HTTPS 证书当前由 acme.sh 经 DNS-01 手工验证签发（到期 2027-03-20），续期仍需重新完成 DNS-01，不是全自动。旧 CVM 的 `campusops` 与 `caddy` 服务已停止，数据保留用于回滚。没有进行真实手机设备验收、真实校园系统集成，也没有高可用部署。
+- 公网演示已部署在腾讯云 Lighthouse 轻量应用服务器（单机 Node 22.24 + SQLite + Caddy；2026-12-21 从 CVM 迁入）。HTTPS 证书当前由 acme.sh 经 DNS-01 手工验证签发（到期 2027-03-21 01:04 北京时间），续期仍需重新完成 DNS-01，不是全自动。旧 CVM 的 `campusops` 与 `caddy` 服务已停止，数据保留用于回滚。没有进行真实手机设备验收、真实校园系统集成，也没有高可用部署。
 - 2026-12-21 的细节 + 小航版在本地 mock 下走通了写入/取消/接单/小航问答的浏览器验收，并已发布到公网；公网验证了小航问答和只读数据，但没有重跑写事务，也没有做 390px 真机测试。不能把改版前的真实模型冒烟当作改版后的写事务结果。
 - `npm audit` 报告 4 项依赖问题（2 项 moderate、2 项 critical），其中 1 项 moderate 在生产依赖树；修复版本涉及主版本升级，尚未应用，上线前仍需评估。
 - `LLM_TIMEOUT_MS`、`LLM_MAX_RETRIES`、`LLM_MAX_RUN_TOKENS` 在 README / `.env.example` 中标注为未接线或预留；实际超时固定 30 秒、重试 1 次、最多 8 轮，无 token 硬预算。
