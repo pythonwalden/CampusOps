@@ -340,6 +340,13 @@ function ensureSeedErrands(db: Db, today: string, createdAt: string): number {
     );
     inserted++;
   }
+  // 跑腿广场展示的是当天的样例；跨天后把昨天仍无人接的单撤下，避免同名卡片成倍增加。
+  db.run(
+    `UPDATE errands SET status = 'cancelled', cancelled_at = ?
+      WHERE code LIKE 'ERR-SEED-%' AND code NOT LIKE ? AND status = 'open'`,
+    createdAt,
+    `ERR-SEED-${day}-%`,
+  );
   return inserted;
 }
 

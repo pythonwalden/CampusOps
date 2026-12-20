@@ -147,6 +147,12 @@ describe('seed：真实 SQLite 上的合成数据', () => {
       'SELECT COUNT(*) AS n FROM (SELECT code FROM reservations GROUP BY code HAVING COUNT(*) > 1)',
     )!.n;
     expect(dupes).toBe(0);
+    // 跑腿广场也换到新一天：昨天的 seed 单撤下，避免同名样例跨天成倍出现。
+    const openSeedErrands = db
+      .all<{ code: string }>("SELECT code FROM errands WHERE code LIKE 'ERR-SEED-%' AND status = 'open'")
+      .map((row) => row.code);
+    expect(openSeedErrands).toHaveLength(4);
+    expect(openSeedErrands.every((code) => code.startsWith(`ERR-SEED-${nextDay.replaceAll('-', '')}-`))).toBe(true);
   });
 
   it('种子数据自身不重叠，槽位数与预约时长一致', () => {
