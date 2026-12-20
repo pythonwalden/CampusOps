@@ -66,6 +66,7 @@ Node 启动脚本不会自动加载 `.env`；请在启动服务的 shell 或进�
 - 规则 mock 只服务于本地演示与自动化场景，不适合作为自然语言能力、质量或可靠性的证据。
 - 评测结果不是公开的真实模型评测。没有在线地址，也没有进行公网部署、真实手机设备验收或真实校园系统集成。
 - 本地 Node/SQLite 方案面向单进程演示。限流状态是进程内存；进程重启会丢失待确认批次的明文 token，因此部署多实例或重启恢复需要额外设计。
+- 2026-12-20 的 `npm audit` 报告 4 项已知依赖问题（2 项 moderate、2 项 critical），其中 1 项 moderate 位于生产依赖树。审计工具给出的修复版本涉及主版本升级，本轮没有贸然升级；正式部署前应先评估并处理。
 - “哈尔滨工业大学校园”仅是虚构场景背景；场地、占用与示例都为合成数据。项目不代表学校或其部门。
 
 设计规格保持在 [`docs/superpowers/specs/2026-12-20-campusops-design.md`](docs/superpowers/specs/2026-12-20-campusops-design.md)，当前状态见 [`docs/STATUS.md`](docs/STATUS.md)，案例复盘见 [`docs/CASE-STUDY.md`](docs/CASE-STUDY.md)。
