@@ -1,6 +1,6 @@
 # CampusOps 状态
 
-记录日期：2026-12-21。当前分支 `main`。公网演示：<https://campusops.huangzhenyang.cn>（当前 `LLM_PROVIDER=openai`，YZStudio 的 `deepseek-v4.1-flash`；右侧常驻辅导员小航）。
+记录日期：2026-12-21（2026-12-22 00:05 补充小小派生产验证）。当前分支 `main`。公网演示：<https://campusops.huangzhenyang.cn>（当前 `LLM_PROVIDER=openai`，YZStudio 的 `deepseek-v4.1-flash`；右侧常驻辅导员小航）。
 
 ## 已完成
 
@@ -43,6 +43,7 @@
 | 全站每日模型额度本地验证（2026-12-21） | 通过；同一上海日期前 5 次允许、第 6 次不联网；重启保留；跨用户/小航/代填共享；重试逐次计数；中途用尽则 agent run FAILED 且不写入；108 项测试 / 16 文件全绿（加入小小派后全量 117/18 仍绿） |
 | 个人站点「小小派」接口本地验证（2026-12-21） | 通过；9 项新增测试覆盖 CORS、不建会话、history、校验、全局 10 问、第 11 问 429、次日重置、上游失败保留预占、与 5 次桶隔离；全量 117 tests / 18 files、typecheck、build、eval 22/22 |
 | 全站每日模型额度生产上线（2026-12-21 12:54，`6617944`） | 通过；Lighthouse 上 `campusops`/`caddy` active，SQLite `user_version=5` 且已建 `model_daily_usage`；`/api/health` 初始 `dailyQuota` 为 `used=0,remaining=5`。线上真实 `POST /api/advisor`（“发烧了怎么请假？”）200、约 9.14 秒、`mode=model`、1 条引用，响应及随后健康接口均为 `used=1,remaining=4`。此次冒烟用掉当日 1 次额度；第 6 次阻断只在本地集成测试中验证，未在线耗尽额度 |
+| 小小派公开问答生产上线（2026-12-22 00:02 左右，`b2c0329`） | 通过；`campusops`/`caddy` active，SQLite `user_version=6` 且有 `xiaopiaopai_daily_usage`；`GET /api/xiaopiaopai/quota` 初始 `date=2026-12-21,limit=10,used=0,remaining=10`，带 Origin 的预检 204。个人站点 <https://huangzhenyang.cn> 真实公网问答两次（桌面、移动各一次，`deepseek-v4.1-flash`）均成功，之后 `quota` 为 `date=2026-12-22,limit=10,used=2,remaining=8`；CampusOps `/api/health` 的独立 5 次桶仍为 `used=0,remaining=5`。未在公网耗尽额度测第 11 次（由本地集成测试覆盖） |
 | 仓库密钥自检（2026-12-21） | 本地 Git 全历史对象（420 个，212 个 blob）未发现真实 `LLM_API_KEY`，5 个 `sk-` 样命中的是图片文件名；GitHub 公开 `main` 的 `.env` 返回 404；密钥只在服务器 `.env` |
 | Microsoft Edge 生产构建浏览器检查（细节 + 小航版，mock） | 通过；桌面预约/取消（带手机、备注）、发跑腿（手机、取件码、类别、大小、交接、易碎）、接单前隐私、接单后详情、取消接单/再接受/撤销；小航 sticky、手册问答、代填确认回执；390px 内容宽度 390px，抽屉开合正常，控制台错误 0 |
 | 公网 HTTPS 上线后的小航问答（2026-12-21，真实模型） | 通过；Edge 1440px 打开“小航 + 细节”版，小航 sticky、名称显示“辅导员小航”，点“发烧了怎么请假？”出现真实模型答案和 1 条手册引用，控制台错误 0；公网 API 同题 200、约 4.9 秒、`mode:model`，未收录问题约 0.24 秒返回 `mode:handbook`、0 引用且不调用模型 |
