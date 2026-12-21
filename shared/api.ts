@@ -2,7 +2,12 @@
 import { z } from 'zod';
 import type { PendingStatus, RunStatus, StepType } from './constants';
 import { toolSchemas, type ToolName } from './schemas';
-import { MAX_MESSAGE_CHARS } from './constants';
+import {
+  MAX_MESSAGE_CHARS,
+  XIAOPAIPAI_HISTORY_ITEM_MAX_CHARS,
+  XIAOPAIPAI_HISTORY_LIMIT,
+  XIAOPAIPAI_QUESTION_MAX_CHARS,
+} from './constants';
 
 // ---------- 请求 ----------
 
@@ -33,6 +38,16 @@ export const advisorBody = z.object({
   question: z.string().trim().min(2, '问题至少写 2 个字').max(300, '问题最多 300 字'),
 });
 export type AdvisorBody = z.infer<typeof advisorBody>;
+
+// 个人网站里的“小小派”。它是独立于 CampusOps 的公开问答，所以不要求登录会话。
+export const xiaopiaopaiChatBody = z.object({
+  question: z.string().trim().min(1, '问题不能为空').max(XIAOPAIPAI_QUESTION_MAX_CHARS, `问题最多 ${XIAOPAIPAI_QUESTION_MAX_CHARS} 字`),
+  history: z.array(z.object({
+    role: z.enum(['user', 'assistant']),
+    content: z.string().trim().min(1, '对话内容不能为空').max(XIAOPAIPAI_HISTORY_ITEM_MAX_CHARS, `每条对话最多 ${XIAOPAIPAI_HISTORY_ITEM_MAX_CHARS} 字`),
+  })).max(XIAOPAIPAI_HISTORY_LIMIT, `最多携带 ${XIAOPAIPAI_HISTORY_LIMIT} 条上下文`).default([]),
+}).strict();
+export type XiaopiaopaiChatBody = z.infer<typeof xiaopiaopaiChatBody>;
 
 // ---------- 错误信封 ----------
 
@@ -136,6 +151,22 @@ export interface AdvisorView {
   references: AdvisorReference[];
   notice: string;
   dailyQuota: DailyModelQuota;
+}
+
+/** 小小派独立的全站每日问题额度，不与小航的 5 次模型调用额度共用。 */
+export interface XiaopiaopaiQuota {
+  date: string;
+  limit: number;
+  used: number;
+  remaining: number;
+}
+export interface XiaopiaopaiQuotaView {
+  quota: XiaopiaopaiQuota;
+}
+export interface XiaopiaopaiChatResponse {
+  answer: string;
+  model: string | null;
+  quota: XiaopiaopaiQuota;
 }
 
 /** 确认后由服务端按数据库行生成的回执（不经过模型） */

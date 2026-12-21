@@ -58,15 +58,25 @@ Node 启动脚本不会自动加载 `.env`；请在启动服务的 shell 或进�
 - `GET /api/health` 与 `POST /api/advisor` 的响应都带 `dailyQuota: {date,limit,used,remaining}`；网页在小航回答顶部显示今日剩余次数。额度存在业务 SQLite 的同库里（迁移 v5），服务重启不会清零。
 - 2026-12-21 自检：扫描了本地 Git 的全部历史对象（420 个，其中 212 个 blob 对象）和 GitHub 上公开的 `main`，没有发现真实 `LLM_API_KEY`；`.env` 被 `.gitignore` 忽略，公开仓库的 `raw.githubusercontent.com/.../.env` 返回 404。真实密钥只存在于服务器仅服务用户可读的 `.env`。
 
+### 个人站点的「小小派」接口（同库独立 10 次）
+
+campusops.huangzhenyang.cn 之外，同源后端也为个人站点 <https://huangzhenyang.cn> 提供小小派问答：`GET /api/xiaopiaopai/quota` 返回 `{quota:{date,limit,used,remaining}}`，`POST /api/xiaopiaopai/chat` 接收 `{question,history?}` 并只返回 `{answer,model,quota}`，不调用任何工具，不能写预约或跑腿。
+
+- 小小派与 CampusOps 的 5 次模型额度**分表、分开计**：`xiaopiaopai_daily_usage` 每天最多 10 个提问（Asia/Shanghai 00:00 重置），一次经过校验的提问在调用模型前用条件 UPSERT 原子预占 1 次。参数在 `shared/constants.ts` 的 `XIAOPAIPAI_DAILY_QUESTION_LIMIT = 10`；它与 `DAILY_MODEL_CALL_LIMIT = 5` 互不消耗。
+- 最多带 6 条历史消息（逐条 300 字），问题 1–200 字；拒绝 `system` 角色、空问题和超长输入。上游错误、超时或重试仍保留已预占的这一次，但返回给访客的是统一友好错误，不泄露 upstream 地址或密钥。
+- 接口不需要也不建立 CampusOps 会话 Cookie；CORS 只允许 `https://huangzhenyang.cn`、`https://www.huangzhenyang.cn` 和本机预览来源。第 11 个提问在联网前返回 429（`xiaopiaopai_quota_exhausted`），前端显示「今天已经问完啦」并禁用发送。
+- 本地用 `LLM_PROVIDER=mock` 或测试注入的小小派 provider 不计真实额度；这层接口不能操作 CampusOps 的 SQLite 业务表，只共享同一数据库文件以持久化自己的一张计数表。
+
 ## 验证记录
 
 本地验证日期：2026-12-21。
 
-- `npm test`：**108 项通过，16 个测试文件通过**（其中 6 项是本次全站每日模型额度的新增测试）。
+- `npm test`：**117 项通过，18 个测试文件通过**（其中 6 项是全站每日模型额度测试，9 项是小小派接口测试）。
 - `npm run typecheck`：通过。
 - `npm run build`：通过，包含 Vite 前端与 Node 生产服务。
 - `npm run eval`：**22 / 22 通过**，每个场景独立临时 SQLite 数据库与真实 HTTP 端口；全部是确定性脚本 mock，不是真实模型评测。完整结果含逐条 trace、HTTP 状态、耗时和断言，保存在 [`eval/results/latest.json`](eval/results/latest.json)。
 - 全站每日模型额度（2026-12-21）：`tests/unit/quota.test.ts` 2 项、`tests/integration/quota-api.test.ts` 4 项通过。覆盖北京时间零点重置、重启保留、不同用户/小航与代填共用 5 次、第 6 次不联网、失败重试也计数，以及对话中途用尽后 run 失败且不写入。此次也修复了 eval 原有随现实日期漂移的种子场景时钟：评测固定到已验收的日期后 **22 / 22**（不影响业务时钟，报告 `generated_at` 仍为真实运行时间）。
+- 小小派公开问答（2026-12-21）：`tests/integration/xiaopiaopai-api.test.ts` 与 `tests/unit/xiaopiaopai-quota.test.ts` 共 9 项通过。覆盖 CORS 白名单与 preflight、不写会话 Cookie、6 条 history 顺序和 system prompt、非法输入不预占、全局 10 次且第 11 次不联网返回 429、次日重置、上游失败仍保留预占且不泄露内部细节、与 CampusOps 5 次桶互不相耗。全量 117 项测试 / 18 文件通过，typecheck、build、eval 22/22 通过。个人站点的本地 mock 验收见个人站点仓库；公网验证记录在部署后补充。
 - 生产构建浏览器检查（手动优先 + 小航，mock）：使用 Microsoft Edge 与全新数据库。桌面 1440px 下点空档回填表单并直接预约（带联系手机与备注）、取消预约、空档回到可约；发布跑腿时填写手机、取件码、类别、大小、交接方式与易碎标记，另一浏览器会话接单前看不到手机号，接单后可看到联系信息和取件码，取消接单、再次接单，再由发布者撤销。右侧小航常驻（sticky），回答“发烧了怎么请假？”并给出手册引用；切到“帮我代填”仍能完成待确认 + 回执流程。390px 视口内容宽度 390px，无横向溢出；右下角浮动按钮打开右侧小航抽屉并可关闭；控制台错误 0。运行 `node scripts/browser-qa.mjs` 重跑（先启动生产服务并准备干净数据库；QA 会写入演示数据）。
 - 公网 HTTPS 验收（手动优先版上线后）：用 Microsoft Edge 打开发布地址，桌面 1440px 与 390px 均通过；标题为“约场地，发跑腿，顺手接个单。”，助理默认折叠并显示“可选 · 已接入服务端模型”，4 行场地空档与 4 条跑腿显示正常，页面无横向溢出、控制台错误 0。此次为只读检查，未在公网重跑写事务。发布前先把合成演示库重置为干净种子（4 位合成种子用户、4 个场地、148 条合成占用、4 条跑腿、0 次 agent run）。QA 会写入演示数据库，重跑前请用干净数据库（重置数据目录中的 `campusops.sqlite`）。
 - 公网 HTTPS 验收（小航 + 细节版上线后，2026-12-21）：Microsoft Edge 1440px 打开正式地址，标题为“CampusOps · 校园事务”，小航在右侧为 sticky、名称为“辅导员小航”，点击“发烧了怎么请假？”后显示真实模型答案与 1 条示例手册来源，控制台错误 0。公网 `POST /api/advisor` 同题返回 200、约 4.9 秒、`mode:model`、1 个引用；未收录问题约 0.24 秒返回 `mode:handbook`、0 个引用（不调用模型）。`GET /api/errands` 返回当天 4 条 seed 跑腿，未登录访客的 `contact_phone` / `pickup_code` 为 null；不带联系手机的手动预约/跑腿 POST 均返回 400。此次没有在公网重跑写事务，也没有做 390px 真机验证；写入、取消、接单等流程已在本地同构 mock 浏览器 QA 中通过。

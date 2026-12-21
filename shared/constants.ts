@@ -19,6 +19,12 @@ export const RATE_LIMIT_PER_HOUR = 30;
 /** 全站合计、每个 Asia/Shanghai 自然日最多真正发出的模型上游请求数（含自动重试） */
 export const DAILY_MODEL_CALL_LIMIT = 5;
 
+/** 个人网站里的“小小派”：全站所有访客合计、每个自然日最多回答的问题数（与 CampusOps 的 5 次桶独立） */
+export const XIAOPAIPAI_DAILY_QUESTION_LIMIT = 10;
+export const XIAOPAIPAI_QUESTION_MAX_CHARS = 200;
+export const XIAOPAIPAI_HISTORY_LIMIT = 6;
+export const XIAOPAIPAI_HISTORY_ITEM_MAX_CHARS = 300;
+
 export const AMENITIES = ['outlets', 'whiteboard', 'screen', 'projector'] as const;
 export type Amenity = (typeof AMENITIES)[number];
 export const AMENITY_LABELS: Record<Amenity, string> = {

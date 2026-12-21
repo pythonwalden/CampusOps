@@ -22,6 +22,11 @@
   - SQLite 迁移 v5 增加 `model_daily_usage(day PRIMARY KEY, calls, updated_at)`；`server/llm/quota.ts` 用条件 UPSERT 在联网前原子占额度。生产默认 `OpenAICompatibleProvider` 的 `beforeRequest` 每次实际请求（含重试）前调用；`mock`/测试假 provider 不计。服务重启保留计数。
   - 第 6 次在联网前停止：小航继续返回手册原文并显示额度用尽提示；`/api/runs` 标 `FAILED`、`error.code=budget`，不写业务表。手动预约、发单、接单、取消和无需模型的手册问答不受影响。`GET /api/health` 与 `POST /api/advisor` 增加 `dailyQuota:{date,limit,used,remaining}`，小航回答头显示今日剩余次数。
   - 新增 `tests/unit/quota.test.ts`（2 项）与 `tests/integration/quota-api.test.ts`（4 项）。全量测试由 102/14 文件升至 **108/16 文件通过**；typecheck、build 通过，`npm run eval` **22/22**。为消除原有 eval 场景随现实日期漂移（种子排班改变导致一条旧安全场景误伤），将 eval 固定时钟到已验收日期；业务时钟和报告 `generated_at` 不受影响。
+- **个人站点「小小派」公开问答（2026-12-21）**：
+  - 同源 Node 后端新增 `GET /api/xiaopiaopai/quota` 与 `POST /api/xiaopiaopai/chat`，供 <https://huangzhenyang.cn> 的“小小派”对话框调用。它是独立的全站 **10 个提问/日** 额度（`xiaopiaopai_daily_usage`，Asia/Shanghai 00:00 重置），不与 CampusOps 的 5 次模型调用额度共用；`XIAOPAIPAI_DAILY_QUESTION_LIMIT = 10` 等常量在 `shared/constants.ts`。经过校验的提问在调用模型前条件 UPSERT 预占，第 11 个在联网前返回 429 `xiaopiaopai_quota_exhausted`，前端禁用发送并显示「今天已经问完啦」。
+  - 输入限制：问题 1–200 字，最多 6 条历史消息（每条 300 字），拒绝 `system` 角色；只接受 `GET/POST/OPTIONS`，不建立也不读取 CampusOps 会话 Cookie；CORS 白名单为 `https://huangzhenyang.cn`、`https://www.huangzhenyang.cn` 及 `localhost`/`127.0.0.1` 预览来源。模型只拿到知识 system prompt + 对话，不挂工具，不能写业务表。
+  - 模型走独立 provider（默认同样 OpenAI 兼容配置，不挂 CampusOps 的 `beforeRequest` 计数）。网络失败/上游错误保留已预占的这一次并返回统一友好错误，不泄露 upstream 细节；答案为空返回 502。API 响应带 `quota:{date,limit,used,remaining}`；CampusOps 的 `GET /api/health` 与 `/api/advisor` 既有 `dailyQuota` 保持不变。
+  - 新增 `tests/unit/xiaopiaopai-quota.test.ts` 与 `tests/integration/xiaopiaopai-api.test.ts`（共 9 项）：CORS/preflight、无 set-cookie、history 顺序与 system prompt、非法输入不扣额度、全局恰好 10 次/第 11 次不联网/次日重置、上游失败仍保留预占且不泄内部信息，以及不消耗 CampusOps 的 5 次桶。全量 **117 项通过，18 个测试文件通过**；typecheck、build、eval 22/22 通过。
 - T9：22 个固定场景，覆盖正常 5、歧义追问 4、条件回退 4、安全与越权 5、健壮性 4。每场景独立临时 SQLite 与真实 HTTP。
 - T10：运行说明、实现决策、状态和案例复盘。README / STATUS / CASE-STUDY 已按“手动优先 + 小航”版更新。
 
@@ -31,11 +36,12 @@
 
 | 检查 | 结果 |
 |---|---:|
-| `npm test` | 108 项通过，16 个测试文件通过（含新增 6 项全站每日模型额度测试） |
+| `npm test` | 117 项通过，18 个测试文件通过（含新增 6 项全站每日模型额度测试、9 项小小派接口测试） |
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过；Vite 前端 128 modules + Node 服务构建成功 |
 | `npm run eval` | 22 / 22 通过，确定性脚本 mock；p50 69 ms，p95 108 ms |
-| 全站每日模型额度本地验证（2026-12-21） | 通过；同一上海日期前 5 次允许、第 6 次不联网；重启保留；跨用户/小航/代填共享；重试逐次计数；中途用尽则 agent run FAILED 且不写入；108 项测试 / 16 文件全绿 |
+| 全站每日模型额度本地验证（2026-12-21） | 通过；同一上海日期前 5 次允许、第 6 次不联网；重启保留；跨用户/小航/代填共享；重试逐次计数；中途用尽则 agent run FAILED 且不写入；108 项测试 / 16 文件全绿（加入小小派后全量 117/18 仍绿） |
+| 个人站点「小小派」接口本地验证（2026-12-21） | 通过；9 项新增测试覆盖 CORS、不建会话、history、校验、全局 10 问、第 11 问 429、次日重置、上游失败保留预占、与 5 次桶隔离；全量 117 tests / 18 files、typecheck、build、eval 22/22 |
 | 全站每日模型额度生产上线（2026-12-21 12:54，`6617944`） | 通过；Lighthouse 上 `campusops`/`caddy` active，SQLite `user_version=5` 且已建 `model_daily_usage`；`/api/health` 初始 `dailyQuota` 为 `used=0,remaining=5`。线上真实 `POST /api/advisor`（“发烧了怎么请假？”）200、约 9.14 秒、`mode=model`、1 条引用，响应及随后健康接口均为 `used=1,remaining=4`。此次冒烟用掉当日 1 次额度；第 6 次阻断只在本地集成测试中验证，未在线耗尽额度 |
 | 仓库密钥自检（2026-12-21） | 本地 Git 全历史对象（420 个，212 个 blob）未发现真实 `LLM_API_KEY`，5 个 `sk-` 样命中的是图片文件名；GitHub 公开 `main` 的 `.env` 返回 404；密钥只在服务器 `.env` |
 | Microsoft Edge 生产构建浏览器检查（细节 + 小航版，mock） | 通过；桌面预约/取消（带手机、备注）、发跑腿（手机、取件码、类别、大小、交接、易碎）、接单前隐私、接单后详情、取消接单/再接受/撤销；小航 sticky、手册问答、代填确认回执；390px 内容宽度 390px，抽屉开合正常，控制台错误 0 |

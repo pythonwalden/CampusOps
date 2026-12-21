@@ -8,18 +8,21 @@ import { listErrands, listErrandBoard, createErrand, cancelErrand, acceptErrand,
 import { DomainError } from '../domain/common';
 import type { HealthView, SessionView } from '../../shared/api';
 import type { LlmProvider } from '../../shared/llm';
-import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErrandBody, advisorBody, type AdvisorView, type RunView, type RunDto, type StepDto, type PendingActionDto } from '../../shared/api';
+import { LlmError } from '../../shared/llm';
+import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErrandBody, advisorBody, xiaopiaopaiChatBody, type AdvisorView, type RunView, type RunDto, type StepDto, type PendingActionDto, type XiaopiaopaiChatResponse, type XiaopiaopaiQuotaView } from '../../shared/api';
 import { createRun, continueRun } from '../agent/runtime';
 import { OpenAICompatibleProvider } from '../llm/openai';
 import { RuleMockProvider } from '../llm/mock';
 import { DAILY_MODEL_QUOTA_MESSAGE, getDailyModelQuota, isDailyQuotaError, reserveModelCallOrThrow } from '../llm/quota';
+import { XIAOPAIPAI_QUOTA_MESSAGE, getXiaopiaopaiQuota, reserveXiaopiaopaiQuestion } from '../xiaopiaopai/quota';
+import { XIAOPAIPAI_SYSTEM_PROMPT } from '../xiaopiaopai/knowledge';
 import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
 import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
 import { availabilityView } from '../domain/availability';
 import { ADVISOR_NOTICE, handbookAnswer, searchHandbook } from '../../shared/handbook';
 
 const COOKIE = 'campusops_session';
-export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; version?: string; secureCookies?: boolean }
+export interface AppOptions { db: Db; now?: () => Date; provider?: LlmProvider; xiaopiaopaiProvider?: LlmProvider; version?: string; secureCookies?: boolean }
 type Variables = { userId: string; sessionId: string; sessionCreated: boolean; sessionToken: string };
 export type CampusApp = Hono<{ Variables: Variables }>;
 
@@ -43,10 +46,21 @@ export function createApp(options: AppOptions): CampusApp {
   const provider=options.provider ?? (process.env.LLM_PROVIDER==='mock'
     ? new RuleMockProvider(clock)
     : new OpenAICompatibleProvider({ beforeRequest: () => reserveModelCallOrThrow(db, clock()) }));
+  // 小小派有自己的全站每日 10 问额度。这里刻意不挂 CampusOps 的 beforeRequest，
+  // 否则一次官网提问就会消耗小航的 5 次模型调用额度。
+  const xiaopiaopaiProvider=options.xiaopiaopaiProvider ?? (process.env.LLM_PROVIDER==='mock'
+    ? new RuleMockProvider(clock)
+    : new OpenAICompatibleProvider());
   const confirmationTokens=new Map<string,string>();
   const rateHistory=new Map<string,number[]>();
   const app: CampusApp = new Hono<{ Variables: Variables }>();
+  const allowedXiaopiaopaiOrigin=(origin:string|undefined)=>origin && (
+    origin==='https://huangzhenyang.cn' || origin==='https://www.huangzhenyang.cn'
+    || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+  ) ? origin : null;
   app.use('/api/*', async (c, next) => {
+    // 公开的个人网站问答：不需要也不创建 CampusOps 访客会话。
+    if (c.req.path==='/api/xiaopiaopai' || c.req.path.startsWith('/api/xiaopiaopai/')) return next();
     const now = clock(), token = cookieValue(c), hash = token ? sha256(token) : '';
     const session = token ? db.get<{ id: string; user_id: string }>('SELECT id,user_id FROM sessions WHERE token_hash=? AND revoked_at IS NULL', hash) : undefined;
     if (session) {
@@ -59,6 +73,47 @@ export function createApp(options: AppOptions): CampusApp {
     await next();
   });
   app.onError((e,c) => { console.error('api internal error', e instanceof Error ? e.name : 'unknown'); return error(c,500,'internal_error','服务暂时不可用'); });
+  app.use('/api/xiaopiaopai/*', async (c,next)=>{
+    const origin=allowedXiaopiaopaiOrigin(c.req.header('Origin'));
+    if(origin){c.header('Access-Control-Allow-Origin',origin);c.header('Vary','Origin');}
+    c.header('Access-Control-Allow-Headers','content-type');
+    c.header('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+    c.header('Cache-Control','no-store');
+    if(c.req.method==='OPTIONS') return c.body(null,204);
+    await next();
+  });
+  app.get('/api/xiaopiaopai/quota',c=>{
+    const view:XiaopiaopaiQuotaView={quota:getXiaopiaopaiQuota(db,clock())};
+    return c.json(view);
+  });
+  app.post('/api/xiaopiaopai/chat',async c=>{
+    const parsed=xiaopiaopaiChatBody.safeParse(await c.req.json().catch(()=>null));
+    if(!parsed.success) return error(c,400,'invalid_request','问题请写 1–200 个字，对话上下文最多 6 条。');
+    const now=clock();
+    if(!reserveXiaopiaopaiQuestion(db,now)){
+      return c.json({error:{code:'xiaopiaopai_quota_exhausted',message:XIAOPAIPAI_QUOTA_MESSAGE},quota:getXiaopiaopaiQuota(db,now)},429 as 400);
+    }
+    try{
+      const result=await xiaopiaopaiProvider.chat({
+        messages:[
+          {role:'system',content:XIAOPAIPAI_SYSTEM_PROMPT},
+          ...parsed.data.history.map(h=>({role:h.role,content:h.content})),
+          {role:'user',content:parsed.data.question},
+        ],
+        tools:[],
+      });
+      const answer=result.message.content?.trim();
+      if(!answer){
+        return c.json({error:{code:'xiaopiaopai_upstream_error',message:'小小派刚才走神了，再问一次吧。'},quota:getXiaopiaopaiQuota(db,now)},502 as 400);
+      }
+      const body:XiaopiaopaiChatResponse={answer,model:result.model||xiaopiaopaiProvider.model||null,quota:getXiaopiaopaiQuota(db,now)};
+      return c.json(body);
+    }catch(e){
+      // 只回友好文案：不把上游地址、状态码细节、API key 或堆栈带给访客。
+      const message=e instanceof LlmError&&e.kind==='not_configured'?'小小派还没准备好，晚点再来看看。':'小小派刚才走神了，再问一次吧。';
+      return c.json({error:{code:'xiaopiaopai_upstream_error',message},quota:getXiaopiaopaiQuota(db,now)},503 as 400);
+    }
+  });
   app.get('/api/health', (c) => {
     const configured=provider.id==='mock' || Boolean(process.env.LLM_BASE_URL && process.env.LLM_API_KEY && process.env.LLM_MODEL);
     const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:provider.id==='mock'?'mock':'openai',configured,model:provider.model || process.env.LLM_MODEL || null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'}, dailyQuota:getDailyModelQuota(db,clock()) };
