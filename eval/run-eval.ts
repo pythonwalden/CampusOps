@@ -29,7 +29,11 @@ type EvaluationResult = {
   actual?: Record<string, unknown>; raw_trace: unknown[]; final_status: string;
 };
 const cases = scenarios as Scenario[];
-const now = () => new Date();
+// 种子占用由「房间 + 日期」哈希生成，测试脚本里的 {{tomorrow}} 却写死了 14:00–15:00。
+// 把评测时钟固定到已经验收过的日期，避免同一份确定性脚本明天因种子排班变化而失效；
+// 报告里的 generated_at 仍取真实运行时间。
+const FIXED_EVAL_NOW = new Date('2026-12-20T15:47:10.934Z');
+const now = () => new Date(FIXED_EVAL_NOW);
 const tomorrow = addDays(todayStr(now()), 1);
 function expand(value: unknown): unknown {
   if (typeof value === 'string') return value.replaceAll('{{tomorrow}}', tomorrow);
