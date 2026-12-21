@@ -235,6 +235,12 @@ const MIGRATIONS: string[] = [
    ALTER TABLE errands ADD COLUMN item_size TEXT NOT NULL DEFAULT '普通';
    ALTER TABLE errands ADD COLUMN handoff TEXT NOT NULL DEFAULT '当面交付';
    ALTER TABLE errands ADD COLUMN fragile INTEGER NOT NULL DEFAULT 0;`,
+  // v5：全站共用、按 Asia/Shanghai 自然日计数的模型上游请求额度（失败重试也占一次）。
+  `CREATE TABLE model_daily_usage (
+     day TEXT PRIMARY KEY,
+     calls INTEGER NOT NULL DEFAULT 0 CHECK (calls >= 0),
+     updated_at TEXT NOT NULL
+   );`,
 ];
 
 export function openDb(file: string | ':memory:'): Db {

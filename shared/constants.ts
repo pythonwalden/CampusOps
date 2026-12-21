@@ -16,6 +16,8 @@ export const MAX_MESSAGE_CHARS = 2000;
 /** 限流：按 IP + 会话 */
 export const RATE_LIMIT_PER_MINUTE = 6;
 export const RATE_LIMIT_PER_HOUR = 30;
+/** 全站合计、每个 Asia/Shanghai 自然日最多真正发出的模型上游请求数（含自动重试） */
+export const DAILY_MODEL_CALL_LIMIT = 5;
 
 export const AMENITIES = ['outlets', 'whiteboard', 'screen', 'projector'] as const;
 export type Amenity = (typeof AMENITIES)[number];

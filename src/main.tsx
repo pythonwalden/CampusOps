@@ -491,9 +491,10 @@ function App() {
               </form>
               {advisorError && <p className="advisor-error" role="alert">{advisorError}</p>}
               {advisorAnswer && <div className="advisor-answer" aria-live="polite">
-                <div className="advisor-answer-head"><b>小航说</b></div>
+                <div className="advisor-answer-head"><b>小航说</b><span>今天还剩 {advisorAnswer.dailyQuota.remaining} / {advisorAnswer.dailyQuota.limit} 次模型调用</span></div>
                 <p>{advisorAnswer.answer}</p>
                 {advisorAnswer.references.length > 0 && <div className="advisor-refs">{advisorAnswer.references.map(ref => <span key={ref.id}>{ref.title}</span>)}</div>}
+                <small>{advisorAnswer.notice}</small>
               </div>}
             </div>
           ) : (

@@ -1,19 +1,26 @@
 import type { ChatMessage, ChatRequest, ChatResult, LlmProvider, ToolCall } from '../../shared/llm';
 import { LlmError } from '../../shared/llm';
 
-export interface OpenAIOptions { baseUrl?: string; apiKey?: string; model?: string; timeoutMs?: number; fetcher?: typeof fetch }
+export interface OpenAIOptions {
+  baseUrl?: string; apiKey?: string; model?: string; timeoutMs?: number; fetcher?: typeof fetch;
+  /** 每次真正发出上游 HTTP 请求前调用（包括自动重试）；抛错则不联网。 */
+  beforeRequest?: () => void;
+}
 export class OpenAICompatibleProvider implements LlmProvider {
   readonly id = 'openai'; readonly model: string;
-  private readonly baseUrl: string; private readonly apiKey: string; private readonly timeoutMs: number; private readonly fetcher: typeof fetch;
+  private readonly baseUrl: string; private readonly apiKey: string; private readonly timeoutMs: number; private readonly fetcher: typeof fetch; private readonly beforeRequest?: () => void;
   constructor(options: OpenAIOptions = {}) {
     this.baseUrl=options.baseUrl ?? process.env.LLM_BASE_URL ?? ''; this.apiKey=options.apiKey ?? process.env.LLM_API_KEY ?? '';
     this.model=options.model ?? process.env.LLM_MODEL ?? ''; this.timeoutMs=options.timeoutMs ?? 30000; this.fetcher=options.fetcher ?? fetch;
+    this.beforeRequest=options.beforeRequest;
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     if (!this.baseUrl || !this.apiKey || !this.model) throw new LlmError('not_configured','模型服务尚未配置',false);
     const url=`${this.baseUrl.replace(/\/$/,'')}/chat/completions`, start=Date.now();
     let last: unknown;
     for (let attempt=0;attempt<2;attempt++) {
+      // 放在 try 之前：额度不足的 LlmError('budget') 不能被误判为网络错误或再重试。
+      this.beforeRequest?.();
       const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),this.timeoutMs);
       try {
         const body: Record<string, unknown> = { model: this.model, messages: req.messages };

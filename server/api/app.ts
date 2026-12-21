@@ -12,6 +12,7 @@ import { messageBody, confirmBody, emptyBody, manualReservationBody, manualErran
 import { createRun, continueRun } from '../agent/runtime';
 import { OpenAICompatibleProvider } from '../llm/openai';
 import { RuleMockProvider } from '../llm/mock';
+import { DAILY_MODEL_QUOTA_MESSAGE, getDailyModelQuota, isDailyQuotaError, reserveModelCallOrThrow } from '../llm/quota';
 import { confirmRun, cancelPending, GuardError } from '../guard/confirm';
 import { RATE_LIMIT_PER_HOUR, RATE_LIMIT_PER_MINUTE } from '../../shared/constants';
 import { availabilityView } from '../domain/availability';
@@ -39,7 +40,9 @@ function error(c: Context, status: number, code: string, message: string) { retu
 
 export function createApp(options: AppOptions): CampusApp {
   const { db } = options, clock = options.now ?? (() => new Date()), secureCookies = options.secureCookies ?? process.env.COOKIE_SECURE === '1';
-  const provider=options.provider ?? (process.env.LLM_PROVIDER==='mock' ? new RuleMockProvider(clock) : new OpenAICompatibleProvider());
+  const provider=options.provider ?? (process.env.LLM_PROVIDER==='mock'
+    ? new RuleMockProvider(clock)
+    : new OpenAICompatibleProvider({ beforeRequest: () => reserveModelCallOrThrow(db, clock()) }));
   const confirmationTokens=new Map<string,string>();
   const rateHistory=new Map<string,number[]>();
   const app: CampusApp = new Hono<{ Variables: Variables }>();
@@ -58,7 +61,7 @@ export function createApp(options: AppOptions): CampusApp {
   app.onError((e,c) => { console.error('api internal error', e instanceof Error ? e.name : 'unknown'); return error(c,500,'internal_error','服务暂时不可用'); });
   app.get('/api/health', (c) => {
     const configured=provider.id==='mock' || Boolean(process.env.LLM_BASE_URL && process.env.LLM_API_KEY && process.env.LLM_MODEL);
-    const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:provider.id==='mock'?'mock':'openai',configured,model:provider.model || process.env.LLM_MODEL || null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'} };
+    const result: HealthView = { ok:true, version:options.version ?? '0.1.0', llm:{provider:provider.id==='mock'?'mock':'openai',configured,model:provider.model || process.env.LLM_MODEL || null}, time:{now:clock().toISOString(),today:todayStr(clock()),tz:'Asia/Shanghai'}, dailyQuota:getDailyModelQuota(db,clock()) };
     return c.json(result);
   });
   app.get('/api/availability', (c) => {
@@ -133,7 +136,7 @@ export function createApp(options: AppOptions): CampusApp {
     const question = parsed.data.question;
     const hits = searchHandbook(question, 2);
     const references = hits.map(h => ({ id: h.id, title: h.title }));
-    let view: AdvisorView = { answer: handbookAnswer(hits), mode: 'handbook', references, notice: ADVISOR_NOTICE };
+    let view: AdvisorView = { answer: handbookAnswer(hits), mode: 'handbook', references, notice: ADVISOR_NOTICE, dailyQuota: getDailyModelQuota(db, clock()) };
     if (hits.length > 0 && provider.id !== 'mock') {
       try {
         const material = hits.map(h => `【${h.title}】\n${h.body}`).join('\n\n');
@@ -148,13 +151,16 @@ export function createApp(options: AppOptions): CampusApp {
           tools: [],
         });
         const answer = result.message.content?.trim();
-        if (answer) view = { answer, mode: 'model', references, notice: ADVISOR_NOTICE };
-      } catch {
+        if (answer) view = { answer, mode: 'model', references, notice: ADVISOR_NOTICE, dailyQuota: getDailyModelQuota(db, clock()) };
+      } catch (e) {
         view = {
           answer: handbookAnswer(hits),
           mode: 'handbook',
           references,
-          notice: `${ADVISOR_NOTICE} 当前模型连接不稳定，这次先给出示例手册原文。`,
+          notice: isDailyQuotaError(e)
+            ? `${ADVISOR_NOTICE} ${DAILY_MODEL_QUOTA_MESSAGE}`
+            : `${ADVISOR_NOTICE} 当前模型连接不稳定，这次先给出示例手册原文。`,
+          dailyQuota: getDailyModelQuota(db, clock()),
         };
       }
     }

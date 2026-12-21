@@ -122,11 +122,20 @@ export interface AdvisorReference {
   title: string;
 }
 
+/** 全站共享的模型调用额度（Asia/Shanghai 自然日，次日零点重置） */
+export interface DailyModelQuota {
+  date: string;
+  limit: number;
+  used: number;
+  remaining: number;
+}
+
 export interface AdvisorView {
   answer: string;
   mode: 'model' | 'handbook';
   references: AdvisorReference[];
   notice: string;
+  dailyQuota: DailyModelQuota;
 }
 
 /** 确认后由服务端按数据库行生成的回执（不经过模型） */
@@ -207,6 +216,7 @@ export interface HealthView {
   version: string;
   llm: { provider: 'openai' | 'mock'; configured: boolean; model: string | null };
   time: { now: string; today: string; tz: string };
+  dailyQuota: DailyModelQuota;
 }
 
 export type AvailabilityBlockState = 'free' | 'busy' | 'past';
