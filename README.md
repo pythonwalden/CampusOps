@@ -9,7 +9,7 @@
     <img alt="Tests: 117 passed" src="https://img.shields.io/badge/TESTS-117_PASSED-1e765b?style=for-the-badge">
   </p>
   <p>
-    <img alt="Node.js >= 22.19" src="https://img.shields.io/badge/Node.js-%E2%89%A522.19-3c873a?style=flat-square">
+    <img alt="Node.js 22.19+" src="https://img.shields.io/badge/Node.js-22.19%2B-3c873a?style=flat-square">
     <img alt="React 19" src="https://img.shields.io/badge/React-19-149eca?style=flat-square">
     <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-3178c6?style=flat-square">
     <img alt="SQLite" src="https://img.shields.io/badge/SQLite-local-0b5d7a?style=flat-square">
